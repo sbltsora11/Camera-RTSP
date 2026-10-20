@@ -1,0 +1,25 @@
+web:
+  host: 127.0.0.1
+  port: 8000
+  secure_cookie: false
+storage:
+  directory: data
+  photo_days: 7
+  photo_quota_mb: 1024
+  event_days: 30
+model:
+  primary: models/weights/yolo26s.onnx
+  fallback: models/weights/yolo26n.onnx
+  input_size: 640
+  gpu_fps: 5
+  cpu_fps: 2
+cameras:
+  - id: c6n
+    name: Camera C6N
+    enabled: true
+    rtsp_env: RTSP_URL
+    confidence: 0.5
+    confirm_frames: 3
+    absence_seconds: 10
+    roi: []
+    schedule: []

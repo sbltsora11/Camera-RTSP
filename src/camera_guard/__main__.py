@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import argparse
+import getpass
+import logging
+import os
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+import uvicorn
+
+from camera_guard.api.auth import password_hash
+from camera_guard.config import ConfigStore, load_env
+
+
+class SecretFilter(logging.Filter):
+    def __init__(self, secrets: list[str]):
+        super().__init__()
+        self.secrets = [secret for secret in secrets if secret]
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        for secret in self.secrets:
+            message = message.replace(secret, "[REDACTED]")
+        record.msg = message
+        record.args = ()
+        return True
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", default="config/config.yaml")
+    parser.add_argument("--hash-password", action="store_true", help="In hash cho WEB_ADMIN_PASSWORD_HASH")
+    args = parser.parse_args()
+    if args.hash_password:
+        password = getpass.getpass("Mật khẩu quản trị: ")
+        if len(password) < 12:
+            parser.error("Mật khẩu cần ít nhất 12 ký tự")
+        print(password_hash(password))
+        return
+    config_path = Path(args.config).resolve()
+    load_env(Path.cwd() / ".env")
+    config = ConfigStore(config_path)
+    _, settings = config.snapshot()
+    log_dir = Path(settings["storage"]["directory"]) / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(log_dir / "camera-guard.log", maxBytes=10_000_000, backupCount=5, encoding="utf-8")
+    stream = logging.StreamHandler()
+    secrets = [os.getenv(settings["cameras"][0].get("rtsp_env", "RTSP_URL"), ""), os.getenv("TELEGRAM_BOT_TOKEN", "")]
+    for output in (handler, stream):
+        output.addFilter(SecretFilter(secrets))
+    logging.basicConfig(level=logging.INFO, handlers=[handler, stream], format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    from camera_guard.api.app import create_app
+    uvicorn.run(create_app(config_path), host=settings["web"]["host"], port=int(settings["web"]["port"]), workers=1, reload=False, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

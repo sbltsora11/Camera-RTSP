@@ -1,0 +1,30 @@
+{
+  "ultralytics": "8.4.170",
+  "format": "onnx",
+  "imgsz": 640,
+  "dynamic": false,
+  "opset": 17,
+  "nms": false,
+  "models": {
+    "yolo26s": {
+      "file": "models/weights/yolo26s.onnx",
+      "sha256": "8b321354e223be6c40804e5acdc4f2a241933388ae37216b14e676706c7a0307",
+      "checkpoint_sha256": "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b",
+      "output": [
+        1,
+        300,
+        6
+      ]
+    },
+    "yolo26n": {
+      "file": "models/weights/yolo26n.onnx",
+      "sha256": "8964d2c20f809e178b6349bb96f514e6e81bd0bfb6e02e5a8884475eb19bfc10",
+      "checkpoint_sha256": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef",
+      "output": [
+        1,
+        300,
+        6
+      ]
+    }
+  }
+}

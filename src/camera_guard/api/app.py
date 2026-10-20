@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, time as clock_time, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+
+from camera_guard.api.auth import check_origin, create_session, delete_session, session, verify_password
+from camera_guard.app import CameraGuard
+from camera_guard.config import ConfigError
+from camera_guard.notifications.telegram import TelegramError
+
+WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
+templates = Jinja2Templates(directory=str(WEB_ROOT / "templates"))
+
+
+class LoginBody(BaseModel):
+    password: str
+
+
+class MonitoringBody(BaseModel):
+    enabled: bool
+
+
+class SettingsBody(BaseModel):
+    revision: int
+    camera: dict
+
+
+def create_app(config_path: Path) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        guard = CameraGuard(config_path)
+        app.state.guard = guard
+        try:
+            guard.start()
+            yield
+        finally:
+            guard.shutdown()
+
+    app = FastAPI(title="Camera Guard", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.mount("/static", StaticFiles(directory=str(WEB_ROOT / "static")), name="static")
+
+    @app.middleware("http")
+    async def no_store(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        return response
+
+    @app.get("/", response_class=HTMLResponse)
+    def home(request: Request):
+        try:
+            session(request)
+            page = "dashboard.html"
+        except HTTPException:
+            page = "login.html"
+        return templates.TemplateResponse(request, page, {})
+
+    @app.post("/api/v1/auth/login")
+    def login(request: Request, body: LoginBody):
+        check_origin(request)
+        encoded = os.getenv("WEB_ADMIN_PASSWORD_HASH", "")
+        if not encoded or not verify_password(body.password, encoded):
+            raise HTTPException(401, "Mật khẩu không đúng hoặc chưa cấu hình")
+        token, csrf = create_session(request)
+        response = JSONResponse({"ok": True, "csrf": csrf})
+        _, settings = request.app.state.guard.config.snapshot()
+        secure_cookie = bool(settings["web"].get("secure_cookie", False)) or request.url.scheme == "https"
+        response.set_cookie("guard_session", token, httponly=True, samesite="strict", secure=secure_cookie, max_age=604800)
+        response.set_cookie("guard_csrf", csrf, httponly=False, samesite="strict", secure=secure_cookie, max_age=604800)
+        return response
+
+    @app.post("/api/v1/auth/logout")
+    def logout(request: Request):
+        session(request, csrf=True)
+        delete_session(request)
+        response = JSONResponse({"ok": True})
+        response.delete_cookie("guard_session")
+        response.delete_cookie("guard_csrf")
+        return response
+
+    @app.get("/api/v1/status")
+    def status(request: Request):
+        session(request)
+        return request.app.state.guard.status()
+
+    @app.get("/api/v1/cameras/{camera_id}/preview.jpg")
+    def preview(request: Request, camera_id: str):
+        session(request)
+        guard = request.app.state.guard
+        if camera_id != guard.camera["id"]:
+            raise HTTPException(404)
+        with guard.preview_lock:
+            content = guard.preview
+            captured = guard.preview_at
+        if not content:
+            raise HTTPException(503, "Chưa có ảnh camera")
+        return Response(content, media_type="image/jpeg", headers={"X-Captured-At": captured.isoformat()})
+
+    @app.put("/api/v1/cameras/{camera_id}/monitoring")
+    def monitoring(request: Request, camera_id: str, body: MonitoringBody):
+        session(request, csrf=True)
+        guard = request.app.state.guard
+        if camera_id != guard.camera["id"]:
+            raise HTTPException(404)
+        guard.set_monitoring(body.enabled)
+        return guard.status()
+
+    @app.get("/api/v1/events")
+    def events(request: Request, page: int = 1, start: str | None = None, end: str | None = None, status: str | None = None):
+        session(request)
+        if page < 1 or page > 100_000:
+            raise HTTPException(422, "Trang không hợp lệ")
+        try:
+            local_tz = ZoneInfo("Asia/Ho_Chi_Minh")
+            start_utc = datetime.combine(datetime.strptime(start, "%Y-%m-%d").date(), clock_time.min, local_tz).astimezone(timezone.utc).isoformat() if start else None
+            end_utc = datetime.combine(datetime.strptime(end, "%Y-%m-%d").date() + timedelta(days=1), clock_time.min, local_tz).astimezone(timezone.utc).isoformat() if end else None
+        except ValueError as exc:
+            raise HTTPException(422, "Ngày lọc không hợp lệ") from exc
+        return request.app.state.guard.list_events(page, start_utc, end_utc, status)
+
+    @app.get("/api/v1/events/{event_id}")
+    def event(request: Request, event_id: str):
+        session(request)
+        item = request.app.state.guard.get_event(event_id)
+        if not item:
+            raise HTTPException(404)
+        return item
+
+    @app.get("/api/v1/events/{event_id}/photo")
+    def event_photo(request: Request, event_id: str):
+        session(request)
+        guard = request.app.state.guard
+        if guard.get_event(event_id) is None:
+            raise HTTPException(404)
+        path = guard.get_photo_path(event_id)
+        if not path:
+            raise HTTPException(410, "Ảnh đã hết hạn lưu")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/api/v1/settings")
+    def settings(request: Request):
+        session(request)
+        return request.app.state.guard.public_settings()
+
+    @app.put("/api/v1/settings")
+    def update_settings(request: Request, body: SettingsBody):
+        session(request, csrf=True)
+        try:
+            revision = request.app.state.guard.update_settings(body.revision, body.camera)
+        except ConfigError as exc:
+            raise HTTPException(409 if "tab khác" in str(exc) else 422, str(exc)) from exc
+        return {"revision": revision, "message": "Đã lưu. Trạng thái xác nhận người bắt đầu lại."}
+
+    @app.post("/api/v1/notifications/telegram/test")
+    def test_telegram(request: Request):
+        session(request, csrf=True)
+        try:
+            request.app.state.guard.test_telegram()
+        except TelegramError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"ok": True, "message": "Telegram đã nhận ảnh TEST"}
+
+    return app

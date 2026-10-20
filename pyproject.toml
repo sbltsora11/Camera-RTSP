@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "camera-guard"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.30,<1",
+  "jinja2>=3.1,<4",
+  "PyYAML>=6,<7",
+  "numpy>=1.26,<3",
+  "opencv-python-headless>=4.10,<5",
+  "onnxruntime-directml>=1.20,<2; sys_platform == 'win32'",
+  "onnxruntime>=1.20,<2; sys_platform != 'win32'",
+  "httpx>=0.27,<1",
+  "Pillow>=10,<12",
+  "python-multipart>=0.0.9,<1",
+  "tzdata>=2025.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9,<10"]
+export = ["ultralytics>=8.3,<9"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+camera_guard = ["web/templates/*.html", "web/static/css/*.css", "web/static/js/*.js", "storage/migrations/*.sql"]
