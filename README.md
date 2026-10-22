@@ -15,6 +15,8 @@ Kiểm thử offline: cài `requirements-dev.lock` rồi chạy `.venv\Scripts\p
 
 Kết quả kiểm tra nền tảng và những phép đo còn thiếu nằm ở [docs/benchmarks.md](docs/benchmarks.md). Xem thêm [kiến trúc](docs/architecture.md), [web](docs/web.md) và [vận hành](docs/operations.md).
 
+V2 đang ở **M0 — NEEDS_WORK**, chưa bật cảnh báo té ngã/bất động. Tiến độ nằm trong [planv2.md](planv2.md); quy trình sao lưu/khôi phục thử ở [vận hành](docs/operations.md), quy tắc dữ liệu và các điều kiện còn thiếu ở [hồ sơ M0](docs/v2-m0.md).
+
 ## Truy cập LAN
 
 Chỉ sau khi đã đặt mật khẩu, đổi `web.host` thành địa chỉ LAN hoặc `0.0.0.0`, tạo quy tắc Windows Firewall cho mạng Private và truy cập từ điện thoại cùng mạng. Không mở port trên router. Khi dùng HTTPS qua reverse proxy, đặt `web.secure_cookie: true`.
