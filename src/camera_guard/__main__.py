@@ -11,6 +11,10 @@ import uvicorn
 
 from camera_guard.api.auth import password_hash
 from camera_guard.config import ConfigStore, load_env
+from camera_guard.api.http_protocol import CameraHTTPProtocol
+
+# Camera/FFmpeg use threads and Popen; the web loop needs sockets only on Windows.
+WEB_LOOP = "asyncio:SelectorEventLoop" if os.name == "nt" else "auto"
 
 
 class SecretFilter(logging.Filter):
@@ -53,7 +57,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     from camera_guard.api.app import create_app
-    uvicorn.run(create_app(config_path), host=settings["web"]["host"], port=int(settings["web"]["port"]), workers=1, reload=False, access_log=False)
+    uvicorn.run(create_app(config_path), host=settings["web"]["host"], port=int(settings["web"]["port"]), workers=1, reload=False, access_log=False, loop=WEB_LOOP, http=CameraHTTPProtocol, log_config=None, use_colors=False)
 
 
 if __name__ == "__main__":

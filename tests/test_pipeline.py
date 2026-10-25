@@ -7,7 +7,7 @@ import numpy as np
 import yaml
 
 from camera_guard.app import CameraGuard
-from camera_guard.domain.types import Detection, FramePacket
+from camera_guard.domain.types import Detection, FramePacket, PersonPose
 
 
 class FakeDetector:
@@ -126,5 +126,128 @@ def test_pipeline_maps_roi_boxes_to_full_photo(tmp_path: Path, monkeypatch):
         assert not thread.is_alive()
         assert rendered == [((100, 200, 3), [Detection(100, 50, 120, 60, .9)])]
         assert guard.store.list_events(20, 0, None, None, None)["total"] == 1
+    finally:
+        guard.shutdown()
+
+
+def test_stale_frame_never_reaches_detector_or_creates_event(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.yaml"
+    config.write_text((Path(__file__).parents[1] / "config/config.example.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    guard = CameraGuard(config)
+
+    class Detector:
+        backend = "DirectML"
+
+        def detect(self, *_):
+            raise AssertionError("Stale frame must not reach inference")
+
+    def stale_frame(*_, **__):
+        guard.stop.set()
+        return FramePacket("c6n", 1, datetime.now(timezone.utc), time.monotonic() - 3, np.ones((10, 10, 3), dtype=np.uint8))
+
+    guard.detector = Detector()
+    monkeypatch.setattr(guard.buffer, "after", stale_frame)
+    try:
+        guard._process()
+        assert guard.last_inference is None
+        assert guard.detector_error is None
+        assert guard.store.list_events(20, 0, None, None, None)["total"] == 0
+    finally:
+        guard.shutdown()
+
+
+def test_sampling_deadline_does_not_accumulate_frame_rounding_delay(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.yaml"
+    config.write_text((Path(__file__).parents[1] / "config/config.example.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    guard = CameraGuard(config)
+    clock = [100.]
+    sequence = [0]
+    calls = []
+    monkeypatch.setattr("camera_guard.app.time", SimpleNamespace(monotonic=lambda: clock[0]))
+    guard.detector = SimpleNamespace(backend="DirectML", detect=lambda *_: calls.append(clock[0]) or [])
+    monkeypatch.setattr(guard, "_set_preview", lambda *_: None)
+
+    def next_frame(*_, **__):
+        sequence[0] += 1
+        if sequence[0] > 150:
+            guard.stop.set()
+            return None
+        clock[0] += [.07, .08, .09][sequence[0] % 3]
+        return FramePacket("c6n", sequence[0], datetime.now(timezone.utc), clock[0], np.zeros((10, 10, 3), np.uint8))
+
+    monkeypatch.setattr(guard.buffer, "after", next_frame)
+    try:
+        guard._process()
+        assert 59 <= len(calls) <= 62
+    finally:
+        guard.shutdown()
+
+
+def test_slow_pose_model_loading_cannot_send_stale_frame_to_v1(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.yaml"
+    config.write_text((Path(__file__).parents[1] / "config/config.example.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    guard = CameraGuard(config)
+    clock = [100.]
+    monkeypatch.setattr("camera_guard.app.time", SimpleNamespace(monotonic=lambda: clock[0]))
+    guard.detector = SimpleNamespace(backend="DirectML", detect=lambda *_: (_ for _ in ()).throw(AssertionError("Stale frame")))
+    monkeypatch.setattr(guard, "_set_preview", lambda *_: None)
+
+    def slow_pose(_):
+        clock[0] += 3
+        guard.stop.set()
+
+    monkeypatch.setattr(guard, "_process_v2", slow_pose)
+    guard.buffer.put(FramePacket("c6n", 1, datetime.now(timezone.utc), 100., np.ones((10, 10, 3), np.uint8)))
+    try:
+        guard._process()
+        assert guard.last_inference is None
+        assert guard.store.list_events(20, 0, None, None, None)["total"] == 0
+    finally:
+        guard.shutdown()
+
+
+def test_preview_uses_same_frame_pose_and_clears_when_person_leaves(tmp_path, monkeypatch):
+    import cv2
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "config.yaml"
+    config.write_text((Path(__file__).parents[1] / "config/config.example.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    guard = CameraGuard(config)
+    captured = datetime.now(timezone.utc)
+    person = PersonPose((5, 5, 95, 95), .9, np.full((17, 2), 30.), np.full(17, .9), 1, 100., captured)
+    clock = [100.]
+    sequence = [0]
+    previews = []
+    original_preview = guard._set_preview
+    monkeypatch.setattr("camera_guard.app.time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(guard, "_process_v2", lambda frame: {1: [person], 2: None, 3: []}[frame.sequence])
+
+    def preview(*args):
+        original_preview(*args)
+        previews.append(guard.preview)
+
+    def next_frame(*_, **__):
+        sequence[0] += 1
+        if sequence[0] > 3:
+            guard.stop.set()
+            return None
+        clock[0] += .05
+        return FramePacket("c6n", sequence[0], captured, clock[0], np.zeros((100, 100, 3), np.uint8))
+
+    monkeypatch.setattr(guard, "_set_preview", preview)
+    monkeypatch.setattr(guard.buffer, "after", next_frame)
+    try:
+        guard._process()
+        assert len(previews) == 2  # Skipped inference must not replace the skeleton with a raw frame.
+        first, empty = [cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR) for content in previews]
+        assert first[30, 30].max() > 100
+        assert not empty.any()
+        assert guard.preview_at == captured
     finally:
         guard.shutdown()

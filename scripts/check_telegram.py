@@ -8,4 +8,4 @@ from camera_guard.notifications.telegram import Telegram
 
 load_env(Path.cwd() / ".env")
 Telegram(os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", "")).test()
-print("Đã gửi ảnh TEST")
+print("Telegram TEST sent")

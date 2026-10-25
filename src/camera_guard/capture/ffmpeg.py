@@ -23,6 +23,7 @@ class CameraReader:
         self.last_frame: datetime | None = None
         self.error: str | None = None
         self.sequence = 0
+        self.stream_id = 0
         self.process: subprocess.Popen | None = None
 
     def _dimensions(self) -> tuple[int, int]:
@@ -39,8 +40,10 @@ class CameraReader:
                 width, height = self._dimensions()
                 if width <= 0 or height <= 0 or width * height > 16_000_000:
                     raise ValueError("Kích thước luồng không hợp lệ")
-                command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", self.url, "-an", "-sn", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
+                # Do not let timestamp jumps manufacture repeated frames that look fresh.
+                command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", self.url, "-an", "-sn", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1"]
                 self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=width * height * 3, creationflags=NO_WINDOW)
+                self.stream_id += 1
                 threading.Thread(target=self._drain_stderr, args=(self.process,), daemon=True).start()
                 frame_bytes = width * height * 3
                 last_read = time.monotonic()
@@ -58,7 +61,7 @@ class CameraReader:
                     last_read = time.monotonic()
                     self.sequence += 1
                     now = datetime.now(timezone.utc)
-                    self.buffer.put(FramePacket(self.camera_id, self.sequence, now, last_read, np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3).copy()))
+                    self.buffer.put(FramePacket(self.camera_id, self.sequence, now, last_read, np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3).copy(), self.stream_id))
                     self.last_frame = now
                     self.connected = True
                     self.error = None

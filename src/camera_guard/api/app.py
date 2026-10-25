@@ -34,6 +34,10 @@ class SettingsBody(BaseModel):
     camera: dict
 
 
+class FeedbackBody(BaseModel):
+    verdict: str
+
+
 def create_app(config_path: Path) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -55,7 +59,7 @@ def create_app(config_path: Path) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
         return response
 
     @app.get("/", response_class=HTMLResponse)
@@ -118,17 +122,19 @@ def create_app(config_path: Path) -> FastAPI:
         return guard.status()
 
     @app.get("/api/v1/events")
-    def events(request: Request, page: int = 1, start: str | None = None, end: str | None = None, status: str | None = None):
+    def events(request: Request, page: int = 1, start: str | None = None, end: str | None = None, status: str | None = None, kind: str | None = None):
         session(request)
         if page < 1 or page > 100_000:
             raise HTTPException(422, "Trang không hợp lệ")
+        if kind and kind not in {"person_present", "camera_offline", "suspected_fall", "suspected_inactivity"}:
+            raise HTTPException(422, "Loại sự kiện không hợp lệ")
         try:
             local_tz = ZoneInfo("Asia/Ho_Chi_Minh")
             start_utc = datetime.combine(datetime.strptime(start, "%Y-%m-%d").date(), clock_time.min, local_tz).astimezone(timezone.utc).isoformat() if start else None
             end_utc = datetime.combine(datetime.strptime(end, "%Y-%m-%d").date() + timedelta(days=1), clock_time.min, local_tz).astimezone(timezone.utc).isoformat() if end else None
         except ValueError as exc:
             raise HTTPException(422, "Ngày lọc không hợp lệ") from exc
-        return request.app.state.guard.list_events(page, start_utc, end_utc, status)
+        return request.app.state.guard.list_events(page, start_utc, end_utc, status, kind)
 
     @app.get("/api/v1/events/{event_id}")
     def event(request: Request, event_id: str):
@@ -148,6 +154,31 @@ def create_app(config_path: Path) -> FastAPI:
         if not path:
             raise HTTPException(410, "Ảnh đã hết hạn lưu")
         return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/api/v1/events/{event_id}/clip")
+    def event_clip(request: Request, event_id: str, download: bool = False):
+        session(request)
+        guard = request.app.state.guard
+        item = guard.get_event(event_id)
+        if item is None:
+            raise HTTPException(404)
+        if item["clip_status"] == "pending":
+            raise HTTPException(409, "Clip đang được tạo")
+        path = guard.get_clip_path(event_id)
+        if not path:
+            raise HTTPException(410, "Clip không còn hoặc tạo thất bại")
+        return FileResponse(path, media_type="video/mp4", filename=f"{event_id}.mp4" if download else None)
+
+    @app.put("/api/v1/events/{event_id}/feedback")
+    def feedback(request: Request, event_id: str, body: FeedbackBody):
+        session(request, csrf=True)
+        try:
+            updated = request.app.state.guard.store.feedback(event_id, body.verdict)
+        except ValueError as exc:
+            raise HTTPException(422, "Phản hồi không hợp lệ") from exc
+        if not updated:
+            raise HTTPException(404)
+        return {"ok": True}
 
     @app.get("/api/v1/settings")
     def settings(request: Request):

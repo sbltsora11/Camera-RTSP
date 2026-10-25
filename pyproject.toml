@@ -12,7 +12,8 @@ dependencies = [
   "jinja2>=3.1,<4",
   "PyYAML>=6,<7",
   "numpy>=1.26,<3",
-  "opencv-python-headless>=4.10,<5",
+  "opencv-python>=4.10,<5",
+  "supervision==0.26.1",
   "onnxruntime-directml>=1.20,<2; sys_platform == 'win32'",
   "onnxruntime>=1.20,<2; sys_platform != 'win32'",
   "httpx>=0.27,<1",
@@ -30,3 +31,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 camera_guard = ["web/templates/*.html", "web/static/css/*.css", "web/static/js/*.js", "storage/migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

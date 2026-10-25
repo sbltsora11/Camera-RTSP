@@ -28,6 +28,7 @@ def test_delivery_retries_and_marks_sent(tmp_path: Path):
     stop = threading.Event()
     telegram = FlakyTelegram()
     worker = DeliveryWorker(store, telegram, stop, threading.RLock(), lambda: "Camera C6N")
+    worker.track_confirmation("event-1", time.monotonic())
     thread = threading.Thread(target=worker.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 4
@@ -36,6 +37,10 @@ def test_delivery_retries_and_marks_sent(tmp_path: Path):
             time.sleep(.05)
         assert store.event("event-1")["send_status"] == "sent"
         assert telegram.calls == 2
+        assert len(worker.confirmation_latencies_ms) == 1
+        assert worker.confirmation_count == worker.confirmation_ack_count == 1
+        assert not worker.confirmations
+        assert 0 <= worker.confirmation_latencies_ms[0] < 4000
     finally:
         stop.set()
         thread.join(timeout=2)
@@ -68,6 +73,8 @@ def test_offline_text_retries_while_paused(tmp_path: Path):
             time.sleep(.01)
         assert store.event("offline")["send_status"] == "sent"
         assert telegram.calls == 2
+        # Events restored after restart have no trustworthy monotonic confirmation time.
+        assert not worker.confirmation_latencies_ms
     finally:
         stop.set()
         thread.join(timeout=2)

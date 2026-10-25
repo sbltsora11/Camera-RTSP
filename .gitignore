@@ -1,8 +1,10 @@
 .env
 .venv/
 .venv-export/
+.venv-rtmo-export/
 config/config.yaml
 data/
+tesst/
 models/weights/
 __pycache__/
 *.pyc

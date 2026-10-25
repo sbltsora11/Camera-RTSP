@@ -20,7 +20,7 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         with self.lock:
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 1:
+            if version > 2:
                 raise RuntimeError("Phiên bản dữ liệu mới hơn ứng dụng")
             if version < 1:
                 if existing and path.stat().st_size > 0:
@@ -32,10 +32,23 @@ class Store:
                 migration = Path(__file__).with_name("migrations") / "001_initial.sql"
                 self.db.executescript(migration.read_text(encoding="utf-8"))
                 self.db.execute("PRAGMA user_version=1")
+            if version < 2:
+                if existing:
+                    backup = sqlite3.connect(path.with_suffix(".pre-v2.sqlite3"))
+                    try:
+                        self.db.backup(backup)
+                    finally:
+                        backup.close()
+                migration = Path(__file__).with_name("migrations") / "002_v2.sql"
+                self.db.executescript(migration.read_text(encoding="utf-8"))
 
     def close(self) -> None:
         with self.lock:
             self.db.close()
+
+    def recover_clips(self):
+        with self.lock:
+            self.db.execute("UPDATE events SET clip_status='failed' WHERE clip_status='pending'")
 
     def state(self, key: str, default: str = "") -> str:
         with self.lock:
@@ -60,7 +73,11 @@ class Store:
                     self.db.execute("ROLLBACK")
                     raise
 
-    def create_event(self, event_id: str, camera_id: str, captured_at: str, photo_path: str | None = None, kind: str = "person_present") -> None:
+    def create_event(self, event_id: str, camera_id: str, captured_at: str, photo_path: str | None = None, kind: str = "person_present", *,
+                     track_ref: str | None = None, rule_version: str | None = None, model_version: str | None = None,
+                     clip_pending: bool = False) -> None:
+        if kind not in {"person_present", "camera_offline", "suspected_fall", "suspected_inactivity"}:
+            raise ValueError("Unknown event kind")
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
             try:
@@ -70,7 +87,10 @@ class Store:
                     self.db.execute("UPDATE events SET send_status='expired',last_error='Hàng đợi đầy' WHERE id=?", (row[0],))
                 now = datetime.now(timezone.utc).isoformat()
                 self.db.execute("INSERT INTO events(id,camera_id,kind,captured_at,photo_path,send_status,next_attempt_at,created_at) VALUES(?,?,?,?,?,?,?,?)", (event_id, camera_id, kind, captured_at, photo_path, "pending", now, now))
-                self.set_state("camera_offline" if kind == "camera_offline" else "presence_active", "1")
+                self.db.execute("UPDATE events SET track_ref=?,rule_version=?,model_version=?,clip_status=? WHERE id=?",
+                                (track_ref, rule_version, model_version, "pending" if clip_pending else "none", event_id))
+                if kind in {"camera_offline", "person_present"}:
+                    self.set_state("camera_offline" if kind == "camera_offline" else "presence_active", "1")
                 self.db.execute("COMMIT")
             except Exception:
                 self.db.execute("ROLLBACK")
@@ -85,14 +105,14 @@ class Store:
             try:
                 self.db.execute("INSERT INTO state(key,value) VALUES('manual_enabled',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", ("1" if enabled else "0",))
                 if not enabled:
-                    self.db.execute("UPDATE events SET send_status='cancelled',last_error='Đã tạm dừng cảnh báo' WHERE send_status='pending' AND kind='person_present'")
+                    self.db.execute("UPDATE events SET send_status='cancelled',last_error='Đã tạm dừng cảnh báo' WHERE send_status='pending' AND kind!='camera_offline'")
                     self.db.execute("INSERT INTO state(key,value) VALUES('presence_active','0') ON CONFLICT(key) DO UPDATE SET value='0'")
                 self.db.execute("COMMIT")
             except Exception:
                 self.db.execute("ROLLBACK")
                 raise
 
-    def list_events(self, limit: int, offset: int, start: str | None, end: str | None, status: str | None) -> dict[str, Any]:
+    def list_events(self, limit: int, offset: int, start: str | None, end: str | None, status: str | None, kind: str | None = None) -> dict[str, Any]:
         clauses, args = [], []
         if start:
             clauses.append("captured_at>=?"); args.append(start)
@@ -100,10 +120,12 @@ class Store:
             clauses.append("captured_at<?"); args.append(end)
         if status:
             clauses.append("send_status=?"); args.append(status)
+        if kind:
+            clauses.append("kind=?"); args.append(kind)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self.lock:
             count = self.db.execute("SELECT count(*) FROM events" + where, args).fetchone()[0]
-            rows = self.db.execute("SELECT id,camera_id,kind,captured_at,photo_path,send_status,attempts,last_error FROM events" + where + " ORDER BY captured_at DESC LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
+            rows = self.db.execute("SELECT id,camera_id,kind,captured_at,photo_path,send_status,attempts,last_error,track_ref,rule_version,model_version,clip_status,clip_partial,feedback,feedback_at FROM events" + where + " ORDER BY captured_at DESC LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
         return {"total": count, "items": [dict(r) | {"has_photo": bool(r["photo_path"])} for r in rows]}
 
     def event(self, event_id: str) -> dict[str, Any] | None:
@@ -136,7 +158,7 @@ class Store:
             paused = self.state("manual_enabled", "1") == "0"
             self.db.execute("UPDATE events SET send_status='pending',last_error=NULL WHERE send_status='sending'")
             if paused:
-                self.db.execute("UPDATE events SET send_status='cancelled',last_error='Đã tạm dừng cảnh báo' WHERE send_status='pending' AND kind='person_present'")
+                self.db.execute("UPDATE events SET send_status='cancelled',last_error='Đã tạm dừng cảnh báo' WHERE send_status='pending' AND kind!='camera_offline'")
 
     def _expire_pending_locked(self) -> None:
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
@@ -145,6 +167,42 @@ class Store:
     def expire_pending(self) -> None:
         with self.lock:
             self._expire_pending_locked()
+
+    def cancel_kind(self, kind: str):
+        with self.lock:
+            self.db.execute("UPDATE events SET send_status='cancelled' WHERE kind=? AND send_status='pending'", (kind,))
+
+    def set_clip(self, event_id: str, status: str, path: str | None = None, partial: bool = False):
+        if status not in {"ready", "failed", "expired"} or (status == "ready" and (not path or not Path(path).is_file())):
+            raise ValueError("Invalid clip result")
+        with self.lock:
+            self.db.execute("UPDATE events SET clip_status=?,clip_path=?,clip_partial=? WHERE id=?", (status, path, int(partial), event_id))
+
+    def feedback(self, event_id: str, verdict: str) -> bool:
+        if verdict not in {"correct", "false_alarm"}:
+            raise ValueError("Invalid feedback")
+        with self.lock:
+            result = self.db.execute("UPDATE events SET feedback=?,feedback_at=? WHERE id=? AND kind IN ('suspected_fall','suspected_inactivity','person_present')",
+                                     (verdict, datetime.now(timezone.utc).isoformat(), event_id))
+            return result.rowcount == 1
+
+    def prune_clips(self, root: Path, quota_bytes: int = 512 * 1024**2):
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        with self.lock:
+            rows = self.db.execute("SELECT id,clip_path,captured_at,send_status FROM events WHERE clip_path IS NOT NULL ORDER BY captured_at").fetchall()
+            total = sum(Path(r["clip_path"]).stat().st_size for r in rows if Path(r["clip_path"]).is_file())
+            for row in rows:
+                path = Path(row["clip_path"])
+                if path.resolve().is_relative_to(root.resolve()) and row["send_status"] not in ("pending", "sending") and (not path.is_file() or row["captured_at"] < cutoff or total > quota_bytes):
+                    size = path.stat().st_size if path.exists() else 0
+                    path.unlink(missing_ok=True)
+                    self.set_clip(row["id"], "expired")
+                    total -= size
+            referenced = {Path(r[0]).resolve() for r in self.db.execute("SELECT clip_path FROM events WHERE clip_path IS NOT NULL")}
+            if root.exists():
+                for path in root.glob("*"):
+                    if path.is_file() and path.resolve() not in referenced and path.stat().st_mtime < datetime.now(timezone.utc).timestamp() - 3600:
+                        path.unlink(missing_ok=True)
 
     def prune(self, photo_days: int, quota_bytes: int, event_days: int, snapshot_root: Path | None = None) -> None:
         now = datetime.now(timezone.utc)

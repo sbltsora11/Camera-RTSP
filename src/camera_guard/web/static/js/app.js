@@ -4,6 +4,9 @@ const labels = {
   outside_schedule: 'Ngoài lịch', camera_offline: 'Mất camera',
   model_error: 'Lỗi model'
 };
+const eventLabels = { person_present: 'Người xuất hiện', camera_offline: 'Mất kết nối camera',
+  suspected_fall: 'Nghi té ngã', suspected_inactivity: 'Nghi bất động sau té ngã' };
+const clipLabels = { pending: 'Clip đang tạo', ready: 'Tải clip', failed: 'Không tạo được clip', expired: 'Clip đã hết hạn', none: '' };
 let cameraId = 'c6n';
 let enabled = true;
 let currentView = 'overview';
@@ -65,13 +68,18 @@ function renderStatus(status) {
   $('monitor-detail').textContent = enabled ?
     (status.in_schedule ? 'Cảnh báo đang bật.' : 'Cảnh báo sẽ hoạt động theo lịch.') :
     'Cảnh báo đang tạm dừng. Xem trước vẫn tiếp tục.';
-  $('camera-status').textContent = status.camera_connected ? 'Đang kết nối' :
+  $('camera-status').textContent = status.camera_connected ? 'Đã kết nối' :
     (status.camera_error || 'Mất tín hiệu');
   $('telegram-status').textContent = status.telegram_error ||
     (status.telegram_configured ? 'Đã cấu hình' : 'Chưa cấu hình');
   $('model-status').textContent = status.model_error || 'Sẵn sàng';
   $('backend').textContent = status.backend;
   $('fps').textContent = String(status.fps);
+  const v2 = status.v2 || {};
+  $('v2-status').textContent = !v2.enabled ? 'Đang tắt' : v2.error ||
+    `${v2.quality === 'VALID' ? 'Đang phân tích' : 'Không đủ dữ liệu'} · ${v2.backend}${v2.source_freshness === 'waived' ? ' · Chưa đo trễ nguồn' : ''}`;
+  $('v2-fps').textContent = String(v2.fps || 0);
+  $('v2-skipped').textContent = String(v2.skipped_frames || 0);
   $('preview-time').textContent = status.preview_at ? 'Chụp lúc ' + localTime(status.preview_at) : 'Chưa có ảnh';
   const fresh = status.preview_at && Date.now() - new Date(status.preview_at).getTime() <= 2000;
   $('preview-badge').textContent = fresh ? 'Mới cập nhật' : 'Ảnh cũ / mất cập nhật';
@@ -113,6 +121,7 @@ function eventQuery() {
   if ($('filter-start').value) query.set('start', $('filter-start').value);
   if ($('filter-end').value) query.set('end', $('filter-end').value);
   if ($('filter-status').value) query.set('status', $('filter-status').value);
+  if ($('filter-kind').value) query.set('kind', $('filter-kind').value);
   return query;
 }
 
@@ -121,6 +130,12 @@ function openPhoto(item) {
   $('event-photo').src = `/api/v1/events/${encodeURIComponent(item.id)}/photo`;
   $('photo-meta').textContent = `${localTime(item.captured_at)} · ${item.id}`;
   $('photo-dialog').showModal();
+}
+
+function openClip(item) {
+  $('event-clip').src = `/api/v1/events/${encodeURIComponent(item.id)}/clip`;
+  $('clip-meta').textContent = `${localTime(item.captured_at)}${item.clip_partial ? ' · Clip thiếu đoạn' : ''}`;
+  $('clip-dialog').showModal();
 }
 
 function renderEvents(data) {
@@ -141,7 +156,7 @@ function renderEvents(data) {
     if (item.has_photo) image.src = `/api/v1/events/${encodeURIComponent(item.id)}/photo`;
     const info = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = `${item.kind === 'camera_offline' ? 'Mất kết nối camera' : 'Người xuất hiện'} · ${localTime(item.captured_at)}`;
+    title.textContent = `${eventLabels[item.kind] || item.kind} · ${localTime(item.captured_at)}`;
     const detail = document.createElement('small');
     detail.textContent = `${item.send_status} · ${item.id.slice(0, 12)}${item.last_error ? ' · ' + item.last_error : ''}`;
     info.append(title, detail);
@@ -149,7 +164,44 @@ function renderEvents(data) {
     button.textContent = item.has_photo ? 'Xem ảnh' : item.kind === 'camera_offline' ? 'Không có ảnh' : 'Ảnh đã hết hạn';
     button.disabled = !item.has_photo;
     button.addEventListener('click', () => openPhoto(item));
-    row.append(image, info, button);
+    const actions = document.createElement('div');
+    actions.className = 'event-actions';
+    actions.append(button);
+    if (item.clip_status && item.clip_status !== 'none') {
+      const clip = document.createElement(item.clip_status === 'ready' ? 'a' : 'span');
+      clip.textContent = (clipLabels[item.clip_status] || item.clip_status) + (item.clip_partial ? ' (thiếu đoạn)' : '');
+      if (item.clip_status === 'ready') {
+        clip.href = `/api/v1/events/${encodeURIComponent(item.id)}/clip?download=true`;
+        clip.className = 'clip-link';
+        const watch = document.createElement('button');
+        watch.textContent = 'Xem clip';
+        watch.onclick = () => openClip(item);
+        actions.append(watch);
+      }
+      actions.append(clip);
+    }
+    if (item.kind !== 'camera_offline') {
+      const feedbackStatus = document.createElement('small');
+      feedbackStatus.setAttribute('role', 'status');
+      feedbackStatus.textContent = item.feedback === 'correct' ? 'Đã ghi: Báo đúng' : item.feedback === 'false_alarm' ? 'Đã ghi: Báo nhầm' : '';
+      for (const [verdict, label] of [['correct', 'Báo đúng'], ['false_alarm', 'Báo nhầm']]) {
+        const feedback = document.createElement('button');
+        feedback.textContent = label;
+        feedback.setAttribute('aria-label', `${label} cho sự kiện ${item.id.slice(0, 12)}`);
+        feedback.onclick = async () => {
+          feedback.disabled = true;
+          feedbackStatus.textContent = 'Đang lưu…';
+          try {
+            await api(`/api/v1/events/${encodeURIComponent(item.id)}/feedback`, { method: 'PUT', body: JSON.stringify({ verdict }) });
+            feedbackStatus.textContent = `Đã ghi: ${label}`;
+          } catch (error) { feedbackStatus.textContent = error.message; }
+          finally { feedback.disabled = false; }
+        };
+        actions.append(feedback);
+      }
+      actions.append(feedbackStatus);
+    }
+    row.append(image, info, actions);
     list.append(row);
   }
   $('page-info').textContent = `Trang ${eventPage} / ${Math.max(1, Math.ceil(eventTotal / 20))}`;
@@ -171,7 +223,7 @@ async function loadRecent() {
   try {
     const data = await api('/api/v1/events?page=1');
     const item = data.items[0];
-    $('recent-event').textContent = item ? `${item.kind === 'camera_offline' ? 'Mất kết nối camera' : 'Người xuất hiện'} · ${localTime(item.captured_at)} · ${item.send_status}` : 'Chưa có sự kiện.';
+    $('recent-event').textContent = item ? `${eventLabels[item.kind] || item.kind} · ${localTime(item.captured_at)} · ${item.send_status}` : 'Chưa có sự kiện.';
   } catch { $('recent-event').textContent = 'Không tải được sự kiện.'; }
   finally { recentBusy = false; }
 }
@@ -185,6 +237,13 @@ async function loadSettings() {
     $('setting-confidence').value = camera.confidence;
     $('setting-confirm').value = camera.confirm_frames;
     $('setting-absence').value = camera.absence_seconds;
+    $('setting-person').checked = camera.person_present_enabled !== false;
+    const v2 = camera.v2 || {};
+    $('setting-v2').checked = !!v2.enabled;
+    $('setting-fall').checked = !!v2.fall_enabled;
+    $('setting-inactivity').checked = !!v2.inactivity_enabled;
+    $('setting-source-waiver').checked = !!v2.source_freshness_waived;
+    $('setting-inactivity-seconds').value = v2.inactivity_seconds || 30;
     roi = camera.roi || [];
     roiHistory = [];
     $('roi-points').value = JSON.stringify(roi);
@@ -306,6 +365,12 @@ function drawRoi() {
 document.querySelectorAll('.nav[data-view]').forEach(button =>
   button.addEventListener('click', () => showView(button.dataset.view)));
 $('close-photo').onclick = () => $('photo-dialog').close();
+$('close-clip').onclick = () => $('clip-dialog').close();
+$('clip-dialog').addEventListener('close', () => {
+  $('event-clip').pause();
+  $('event-clip').removeAttribute('src');
+  $('event-clip').load();
+});
 $('filter-form').onsubmit = event => { event.preventDefault(); eventPage = 1; loadEvents(); };
 $('prev-page').onclick = () => { eventPage--; loadEvents(); };
 $('next-page').onclick = () => { eventPage++; loadEvents(); };
@@ -426,7 +491,11 @@ $('settings-form').onsubmit = async event => {
       confirm_frames: Number($('setting-confirm').value),
       absence_seconds: Number($('setting-absence').value),
       roi: JSON.parse($('roi-points').value),
-      schedule: JSON.parse($('setting-schedule').value)
+      schedule: JSON.parse($('setting-schedule').value),
+      person_present_enabled: $('setting-person').checked,
+      v2: { enabled: $('setting-v2').checked, fall_enabled: $('setting-fall').checked,
+        inactivity_enabled: $('setting-inactivity').checked, source_freshness_waived: $('setting-source-waiver').checked,
+        inactivity_seconds: Number($('setting-inactivity-seconds').value) }
     };
     const data = await api('/api/v1/settings', { method: 'PUT', body: JSON.stringify({ revision, camera }) });
     revision = data.revision;

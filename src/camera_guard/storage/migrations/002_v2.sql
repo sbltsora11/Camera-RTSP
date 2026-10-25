@@ -1,0 +1,11 @@
+BEGIN IMMEDIATE;
+ALTER TABLE events ADD COLUMN track_ref TEXT;
+ALTER TABLE events ADD COLUMN rule_version TEXT;
+ALTER TABLE events ADD COLUMN model_version TEXT;
+ALTER TABLE events ADD COLUMN clip_path TEXT;
+ALTER TABLE events ADD COLUMN clip_status TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE events ADD COLUMN clip_partial INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN feedback TEXT;
+ALTER TABLE events ADD COLUMN feedback_at TEXT;
+PRAGMA user_version=2;
+COMMIT;

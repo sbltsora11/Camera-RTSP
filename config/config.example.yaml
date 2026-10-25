@@ -13,6 +13,7 @@ model:
   input_size: 640
   gpu_fps: 5
   cpu_fps: 2
+  pose: models/weights/rtmo-s.onnx
 cameras:
   - id: c6n
     name: Camera C6N
@@ -23,3 +24,10 @@ cameras:
     absence_seconds: 10
     roi: []
     schedule: []
+    person_present_enabled: true
+    v2:
+      enabled: false
+      fall_enabled: false
+      inactivity_enabled: false
+      source_freshness_waived: false
+      inactivity_seconds: 30

@@ -1,0 +1,59 @@
+{
+  "checkpoint_sha256": "dac2bf749bbfb51e69ca577ca0327dff4433e3be9a56b782f0b7ef94fb45247e",
+  "artifacts": {
+    "models\\weights\\rtmo-s.onnx": {
+      "sha256": "d0703d40d19f3921da51ae725402d5fdae4d2478c7442072d3101bd396f370d8",
+      "pytorch_parity": true,
+      "frames": 150,
+      "min_bbox_iou": 0.9999974616854544,
+      "max_keypoint_error_px": 0.00018437264974356952
+    },
+    "models\\weights\\rtmo-local-static\\rtmo-s-local.onnx": {
+      "sha256": "a5086def11c4882b012620d24cca5b96c4a98c5fe976d1d4f3e4042e92b9bea4",
+      "pytorch_parity": true,
+      "frames": 150,
+      "min_bbox_iou": 0.9999978611094561,
+      "max_keypoint_error_px": 0.00018134863775641957
+    },
+    "models\\weights\\rtmo-480-export\\rtmo-s-local.onnx": {
+      "sha256": "fb02dd726c8c240e386bf1a3782668d8720a13dd4567468d4f8c80eeb2577c04",
+      "pytorch_parity": true,
+      "frames": 150,
+      "min_bbox_iou": 0.9999980461092621,
+      "max_keypoint_error_px": 0.0004070281783992392
+    }
+  },
+  "export_environment": "requirements-pose-export.lock",
+  "live_pipeline": {
+    "status": "technical_diagnostic_pass",
+    "report": "data/m1-live-pose-20261024/summary.json",
+    "criteria": "data/m1-live-criteria.json",
+    "processed_frames": 1659,
+    "processed_fps": 13.523868527455326,
+    "receive_to_result_p95_ms": 47.000000000025466,
+    "ffmpeg_recovery_seconds": 5.2029999999999745,
+    "max_python_plus_ffmpeg_rss_mib": 1361.40625,
+    "max_total_gpu_memory_mib": 1894,
+    "source_latency": "not_measured",
+    "long_run_memory": "not_accepted: 5-minute unprofiled follow-up stable; multi-hour validation deferred"
+  },
+  "unprofiled_memory_followup": {
+    "report": "data/m1-live-memory-20261024/summary.json",
+    "duration_seconds": 300.063,
+    "processed_frames": 4335,
+    "processed_fps": 14.446966137111202,
+    "receive_to_result_p95_ms": 47.000000000025466,
+    "python_rss_after_60_seconds_min_max_mib": [370.5078125, 387.23828125],
+    "max_python_plus_ffmpeg_rss_mib": 631.1875,
+    "max_total_gpu_memory_mib": 1942,
+    "conclusion": "No sustained RSS/commit growth observed after warmup during this short run; not long-run acceptance"
+  },
+  "source_latency_waiver": {
+    "date": "2026-10-24",
+    "requested_by": "user",
+    "scope": "continue V2 development without source-latency measurement",
+    "measurement_pass": false
+  },
+  "alert_quality": "not_accepted: integrated geometry baseline; see docs/v2-implementation.md",
+  "alerts_enabled": false
+}

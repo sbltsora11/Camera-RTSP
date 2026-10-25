@@ -1,4 +1,4 @@
-# Camera Guard V1.1
+# Camera Guard — V1.1 và V2 thử nghiệm
 
 Ứng dụng giám sát một camera Ezviz C6N bằng RTSP, YOLO26 ONNX, cảnh báo ảnh qua Telegram và web nội bộ. Xem [plan.md](plan.md) để biết phạm vi và tiêu chí nghiệm thu.
 
@@ -15,7 +15,7 @@ Kiểm thử offline: cài `requirements-dev.lock` rồi chạy `.venv\Scripts\p
 
 Kết quả kiểm tra nền tảng và những phép đo còn thiếu nằm ở [docs/benchmarks.md](docs/benchmarks.md). Xem thêm [kiến trúc](docs/architecture.md), [web](docs/web.md) và [vận hành](docs/operations.md).
 
-V2 đang ở **M0 — NEEDS_WORK**, chưa bật cảnh báo té ngã/bất động. Tiến độ nằm trong [planv2.md](planv2.md); quy trình sao lưu/khôi phục thử ở [vận hành](docs/operations.md), quy tắc dữ liệu và các điều kiện còn thiếu ở [hồ sơ M0](docs/v2-m0.md).
+V2 đã có **baseline thử nghiệm tích hợp**: RTMO-s/ByteTrack, kiểm tra pose, lịch sử theo người, nghi té ngã, bất động sau ngã, clip H.264 và phản hồi báo đúng/báo nhầm. Cấu hình cũ giữ V1 và mặc định tắt V2; bật từng công tắc trong Cài đặt. Ngồi yên/ngủ/nằm nghỉ không tự tạo cảnh báo bất động. Người dùng cho phép bỏ qua đo độ trễ nguồn để tiếp tục phát triển; đây không phải kết quả đo PASS. Xem [hồ sơ triển khai V2 và giới hạn](docs/v2-implementation.md), [hồ sơ M1](docs/v2-m1.md), [tiến độ](planv2.md) và [vận hành](docs/operations.md). Chưa nghiệm thu V2 dùng thực tế.
 
 ## Truy cập LAN
 
@@ -23,8 +23,10 @@ Chỉ sau khi đã đặt mật khẩu, đổi `web.host` thành địa chỉ LA
 
 ## Vận hành
 
-Ảnh và SQLite nằm trong `data/`; log ở `data/logs/`. Cấu hình lưu qua web nằm tại `config/config.yaml`. Nút tạm dừng chỉ dừng cảnh báo người, ảnh xem trước vẫn chạy. Tác vụ tự khởi động: chạy `deploy/windows/install_task.ps1` bằng PowerShell có quyền phù hợp; chỉ cài sau khi kiểm tra chạy tay thành công.
+Ảnh và SQLite nằm trong `data/`; clip ở `data/clips/`, log ở `data/logs/`. Cấu hình lưu qua web nằm tại `config/config.yaml`. Nút tạm dừng dừng cảnh báo người và V2, ảnh xem trước vẫn chạy. Tác vụ tự khởi động: chạy `deploy/windows/install_task.ps1` bằng PowerShell có quyền phù hợp; chỉ cài sau khi kiểm tra chạy tay thành công.
 
 V1.1 gửi tin nhắn Telegram khi không nhận frame trong 5 giây, kể cả lúc tạm dừng cảnh báo người hoặc ngoài lịch. Mỗi đợt mất tín hiệu tạo một sự kiện, giữ trạng thái qua restart; chỉ nhận frame mới mới cho phép báo đợt tiếp theo. Xem lịch sử và trạng thái gửi trên web, không có ảnh cho sự kiện mất camera.
 
-Trong **Cài đặt → Vùng cần quét**, kéo chuột/ngón tay trên ảnh camera để vẽ khung chữ nhật rồi bấm **Lưu cấu hình**. Có thể chọn kiểu **Đa giác** để nhấp thêm điểm hoặc nhập tọa độ JSON chuẩn hóa từ 0 đến 1. Nút **Toàn khung hình** đặt `roi: []`; lưu để bỏ giới hạn. Model chỉ xử lý khung bao ROI, phần ngoài đa giác được che. Người được tính trong vùng khi tâm cạnh đáy khung người nằm trong hoặc trên biên ROI. Xem trước và ảnh cảnh báo vẫn dùng tọa độ toàn ảnh; cần kiểm tra thực tế sau khi chọn vùng để tránh cắt mất người.
+Trong **Cài đặt → Vùng cần quét**, kéo chuột/ngón tay trên ảnh camera để vẽ khung chữ nhật rồi bấm **Lưu cấu hình**. Có thể chọn kiểu **Đa giác** để nhấp thêm điểm hoặc nhập tọa độ JSON chuẩn hóa từ 0 đến 1. Nút **Toàn khung hình** đặt `roi: []`; lưu để bỏ giới hạn. Detector V1 xử lý khung bao ROI, phần ngoài đa giác được che; pose V2 xử lý toàn ảnh rồi lọc ROI. Người được tính trong vùng khi tâm cạnh đáy khung người nằm trong hoặc trên biên ROI. Xem trước và ảnh cảnh báo vẫn dùng tọa độ toàn ảnh; cần kiểm tra thực tế sau khi chọn vùng để tránh cắt mất người.
+
+Bật **Cài đặt → Phân tích tư thế V2** rồi **Lưu cấu hình** để xem khung xương người trên ảnh camera khi giám sát đang hoạt động và trong lịch. Ảnh cảnh báo V2 cũng có khung xương của người gây cảnh báo. Chấm vàng là khớp, đường xanh nối các khớp; điểm có độ tin cậy dưới 0,3 hoặc nằm ngoài ảnh được bỏ qua. Khung xương dùng đúng ảnh đã phân tích, không ghép kết quả cũ lên ảnh mới; clip vẫn giữ hình gốc.

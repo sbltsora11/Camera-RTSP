@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import os
 import re
 import threading
@@ -12,6 +13,14 @@ import yaml
 
 class ConfigError(ValueError):
     pass
+
+
+V2_DEFAULTS = {"enabled": False, "fall_enabled": False, "inactivity_enabled": False,
+               "source_freshness_waived": False, "inactivity_seconds": 30.}
+
+
+def v2_settings(camera: dict) -> dict:
+    return V2_DEFAULTS | camera.get("v2", {})
 
 
 def load_env(path: Path) -> None:
@@ -30,6 +39,17 @@ def load_env(path: Path) -> None:
 def validate_camera(camera: dict[str, Any]) -> None:
     if not isinstance(camera, dict):
         raise ConfigError("Cấu hình camera không hợp lệ")
+    if not isinstance(camera.get("person_present_enabled", True), bool):
+        raise ConfigError("Công tắc cảnh báo người phải là true/false")
+    v2 = camera.get("v2", {})
+    if not isinstance(v2, dict) or not set(v2).issubset(V2_DEFAULTS):
+        raise ConfigError("Cấu hình V2 không hợp lệ")
+    for key, value in v2.items():
+        if key == "inactivity_seconds":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 10 <= value <= 3600:
+                raise ConfigError("Thời gian bất động sau ngã phải từ 10 đến 3600 giây")
+        elif not isinstance(value, bool):
+            raise ConfigError("Công tắc V2 phải là true/false")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", str(camera.get("id", ""))):
         raise ConfigError("ID camera không hợp lệ")
     if not isinstance(camera.get("name"), str) or not 1 <= len(camera["name"].strip()) <= 80:
@@ -94,7 +114,7 @@ class ConfigStore:
             return self.revision, copy.deepcopy(self.data)
 
     def update_camera(self, revision: int, fields: dict[str, Any]) -> int:
-        allowed = {"name", "confidence", "confirm_frames", "absence_seconds", "roi", "schedule"}
+        allowed = {"name", "confidence", "confirm_frames", "absence_seconds", "roi", "schedule", "person_present_enabled", "v2"}
         if not set(fields).issubset(allowed):
             raise ConfigError("Trường cấu hình không được phép")
         with self.lock:
