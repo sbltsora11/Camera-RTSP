@@ -138,7 +138,9 @@ class CameraGuard:
                 self.presence.gap()
                 continue
             if poses is not None or now_mono - last_preview_mono >= 1:
-                self._set_preview(frame.image, frame.captured_at, poses or ())
+                with self.control_lock:
+                    rows = self.v2_rows if self.v2_last_sample == frame.received_mono else ()
+                    self._set_preview(frame.image, frame.captured_at, poses or (), rows)
                 last_preview_mono = now_mono
             if not self.detector:
                 continue
@@ -245,7 +247,7 @@ class CameraGuard:
                         event_id = uuid.uuid4().hex
                         self.delivery.track_confirmation(event_id, time.monotonic())
                         photo = render_photo(frame.image, [Detection(*row["bbox"], 1.)],
-                                             poses=[pose for pose in poses if pose.bbox == tuple(row["bbox"])])
+                                             poses=[pose for pose in poses if pose.bbox == tuple(row["bbox"])], tracks=[row])
                         path = save_photo(self.data_dir / "snapshots", camera["id"], frame.captured_at.date().isoformat(), event_id, photo)
                         self.store.create_event(event_id, camera["id"], frame.captured_at.isoformat(), str(path), kind,
                                                 track_ref=row["track_ref"], rule_version=self.v2_pipeline.rules.version,
@@ -263,9 +265,9 @@ class CameraGuard:
             self._reset_v2("pose_error")
             LOG.warning(self.v2_error)
 
-    def _set_preview(self, image, captured_at: datetime, poses=()) -> None:
+    def _set_preview(self, image, captured_at: datetime, poses=(), tracks=()) -> None:
         if poses:
-            image = draw_poses(image, poses)
+            image = draw_poses(image, poses, tracks=tracks)
         height, width = image.shape[:2]
         if max(height, width) > 1280:
             scale = 1280 / max(height, width)

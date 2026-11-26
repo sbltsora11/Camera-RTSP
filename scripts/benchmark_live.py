@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -98,6 +99,10 @@ def run(config: Path, output: Path, seconds: float, pose_model: Path | None = No
                  "first_frame_seconds": None, "ffmpeg_restart_requested": False, "ffmpeg_recovery_seconds": None,
                  "scope": "reader + full-image pose + ROI count" if pose_model is not None else "reader + ROI + detector only; no presence rules, storage, web or Telegram",
                  "pose_model": str(pose_model) if pose_model is not None else None,
+                 "pose_model_sha256": hashlib.sha256(pose_model.read_bytes()).hexdigest() if pose_model is not None else None,
+                 "pose_input_region": "full_frame" if pose_model is not None else None,
+                 "sample_clock": "frame.received_mono; local FFmpeg receive time, not camera capture time",
+                 "source_latency_ms": None,
                  "profiling_enabled": pose_model is not None and profile}
         old_process, restart_at = None, None
 
@@ -161,11 +166,12 @@ def run(config: Path, output: Path, seconds: float, pose_model: Path | None = No
                 receive_latency.append(finished - frame.received_mono)
                 inference_latency.append(finished - now)
                 if previous_sample is not None:
-                    gaps.append(now - previous_sample)
-                previous_sample = now
+                    gaps.append(frame.received_mono - previous_sample)
+                previous_sample = frame.received_mono
                 stats["processed_frames"] += 1
                 stats["frames_with_person_in_roi"] += bool(valid)
                 samples.write(json.dumps({"elapsed_seconds": now - started, "sequence": sequence, "received_at_utc": frame.captured_at.isoformat(),
+                                          "sample_time": frame.received_mono - started,
                                           "receive_to_result_ms": (finished - frame.received_mono) * 1000,
                                           "inference_ms": (finished - now) * 1000, "persons_in_roi": len(valid), "backend": detector.backend}) + "\n")
                 samples.flush()

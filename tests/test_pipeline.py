@@ -226,7 +226,14 @@ def test_preview_uses_same_frame_pose_and_clears_when_person_leaves(tmp_path, mo
     previews = []
     original_preview = guard._set_preview
     monkeypatch.setattr("camera_guard.app.time", SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(guard, "_process_v2", lambda frame: {1: [person], 2: None, 3: []}[frame.sequence])
+    def analyze(frame):
+        if frame.sequence == 1:
+            guard.v2_last_sample = frame.received_mono
+            guard.v2_rows = [{"bbox": list(person.bbox), "state": "CONFIRMED", "quality": "VALID"}]
+        # Frame 4 has poses but no matching rule sample: the old box must be omitted.
+        return {1: [person], 2: None, 3: [], 4: [person]}[frame.sequence]
+
+    monkeypatch.setattr(guard, "_process_v2", analyze)
 
     def preview(*args):
         original_preview(*args)
@@ -234,7 +241,7 @@ def test_preview_uses_same_frame_pose_and_clears_when_person_leaves(tmp_path, mo
 
     def next_frame(*_, **__):
         sequence[0] += 1
-        if sequence[0] > 3:
+        if sequence[0] > 4:
             guard.stop.set()
             return None
         clock[0] += .05
@@ -244,10 +251,13 @@ def test_preview_uses_same_frame_pose_and_clears_when_person_leaves(tmp_path, mo
     monkeypatch.setattr(guard.buffer, "after", next_frame)
     try:
         guard._process()
-        assert len(previews) == 2  # Skipped inference must not replace the skeleton with a raw frame.
-        first, empty = [cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR) for content in previews]
+        assert len(previews) == 3  # Skipped inference must not replace the skeleton with a raw frame.
+        first, empty, unmatched = [cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR) for content in previews]
         assert first[30, 30].max() > 100
+        assert int(first[70, 95, 2]) > int(first[70, 95, 1]) + 50
         assert not empty.any()
+        assert unmatched[30, 30].max() > 100
+        assert unmatched[70, 95].max() < 10
         assert guard.preview_at == captured
     finally:
         guard.shutdown()

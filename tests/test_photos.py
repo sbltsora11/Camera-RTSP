@@ -55,3 +55,33 @@ def test_event_jpeg_keeps_detection_box_and_adds_optional_skeleton():
     assert annotated[40, 30].max() > 100
     assert plain[40, 30].max() < 10
     assert not image.any()
+
+
+@pytest.mark.parametrize("state,color", [("SUSPECTED", (0, 180, 255)),
+                                         ("CONFIRMED", (60, 60, 235)),
+                                         ("RECOVERING", (0, 180, 255))])
+def test_fall_box_uses_track_state_without_changing_source(state, color):
+    image = np.zeros((100, 100, 3), np.uint8)
+    person = pose()
+    track = {"bbox": list(person.bbox), "state": state, "quality": "VALID"}
+    annotated = draw_poses(image, [person], tracks=[track])
+    assert tuple(annotated[70, 95]) == color
+    assert not image.any()
+
+
+@pytest.mark.parametrize("changes", [{"state": "NORMAL"}, {"state": "UNKNOWN"},
+                                     {"quality": "UNKNOWN"}, {"bbox": [0, 0, 90, 90]}])
+def test_unknown_normal_or_unmatched_track_never_draws_fall_box(changes):
+    image = np.zeros((100, 100, 3), np.uint8)
+    person = pose()
+    track = {"bbox": list(person.bbox), "state": "CONFIRMED", "quality": "VALID"} | changes
+    assert np.array_equal(draw_poses(image, [person], tracks=[track]), draw_poses(image, [person]))
+
+
+def test_fall_event_photo_preserves_red_box_over_person_detection_box():
+    person = pose()
+    track = {"bbox": list(person.bbox), "state": "CONFIRMED", "quality": "VALID"}
+    content = render_photo(np.zeros((100, 100, 3), np.uint8), [Detection(*person.bbox, .9)],
+                           poses=[person], tracks=[track])
+    image = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+    assert int(image[70, 95, 2]) > int(image[70, 95, 1]) + 50

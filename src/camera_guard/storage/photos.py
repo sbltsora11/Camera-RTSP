@@ -19,7 +19,7 @@ COCO_BONES = (
 )
 
 
-def draw_poses(image, poses: Sequence[PersonPose]):
+def draw_poses(image, poses: Sequence[PersonPose], *, tracks: Sequence[dict] = ()):
     annotated = image.copy()
     height, width = image.shape[:2]
     for pose in poses:
@@ -35,13 +35,40 @@ def draw_poses(image, poses: Sequence[PersonPose]):
                          (80, 220, 80), 2, cv2.LINE_AA)
         for point in points[mask]:
             cv2.circle(annotated, tuple(point.astype(int)), 3, (0, 210, 255), -1, cv2.LINE_AA)
+        # Match only poses from this frame; never draw boxes from an old result.
+        track = next((row for row in tracks if tuple(row.get("bbox", ())) == tuple(pose.bbox)), None)
+        if track is None or track.get("quality") != "VALID":
+            continue
+        state = track.get("state")
+        label, color = {
+            "SUSPECTED": ("POSSIBLE FALL", (0, 180, 255)),
+            "CONFIRMED": ("FALL DETECTED", (60, 60, 235)),
+            "RECOVERING": ("RECOVERING", (0, 180, 255)),
+        }.get(state, (None, None))
+        if state == "CONFIRMED" and track.get("inactivity_state") == "CONFIRMED":
+            label = "FALL / INACTIVITY"
+        if label is None:
+            continue
+        x1, x2 = [int(np.clip(x, 0, width - 1)) for x in (pose.bbox[0], pose.bbox[2])]
+        y1, y2 = [int(np.clip(y, 0, height - 1)) for y in (pose.bbox[1], pose.bbox[3])]
+        if x2 <= x1 or y2 <= y1:
+            continue
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
+        scale = min(.6, max(.3, width / 1280))
+        (text_width, text_height), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+        left = max(0, min(x1, width - text_width - 8))
+        top = max(0, y1 - text_height - baseline - 8)
+        cv2.rectangle(annotated, (left, top), (min(width - 1, left + text_width + 8), top + text_height + baseline + 8), color, -1)
+        cv2.putText(annotated, label, (left + 4, top + text_height + 4),
+                    cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 1, cv2.LINE_AA)
     return annotated
 
 
-def render_photo(image, detections: list[Detection], max_bytes: int = 2_000_000, *, poses: Sequence[PersonPose] = ()) -> bytes:
-    annotated = draw_poses(image, poses)
+def render_photo(image, detections: list[Detection], max_bytes: int = 2_000_000, *, poses: Sequence[PersonPose] = (), tracks: Sequence[dict] = ()) -> bytes:
+    annotated = image.copy()
     for item in detections:
         cv2.rectangle(annotated, (int(item.x1), int(item.y1)), (int(item.x2), int(item.y2)), (39, 139, 51), 3)
+    annotated = draw_poses(annotated, poses, tracks=tracks)
     quality = 88
     while True:
         ok, encoded = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, quality])

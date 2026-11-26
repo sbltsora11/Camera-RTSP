@@ -80,6 +80,26 @@ function renderStatus(status) {
     `${v2.quality === 'VALID' ? 'Đang phân tích' : 'Không đủ dữ liệu'} · ${v2.backend}${v2.source_freshness === 'waived' ? ' · Chưa đo trễ nguồn' : ''}`;
   $('v2-fps').textContent = String(v2.fps || 0);
   $('v2-skipped').textContent = String(v2.skipped_frames || 0);
+  const fallStatus = $('fall-status');
+  const tracks = v2.tracks || [];
+  const confirmed = tracks.filter(track => track.quality === 'VALID' && track.state === 'CONFIRMED');
+  const suspected = tracks.filter(track => track.quality === 'VALID' && track.state === 'SUSPECTED');
+  const recovering = tracks.some(track => track.quality === 'VALID' && track.state === 'RECOVERING');
+  let fallText = 'Không đủ dữ liệu tư thế';
+  let fallTone = 'neutral';
+  if (!v2.enabled) fallText = 'Phát hiện té ngã đang tắt';
+  else if (status.state === 'paused') fallText = 'Phân tích té ngã tạm dừng';
+  else if (status.state === 'outside_schedule') fallText = 'Phân tích té ngã ngoài lịch';
+  else if (!status.camera_connected || v2.error) fallText = 'Phân tích té ngã mất dữ liệu';
+  else if (confirmed.length) {
+    fallText = confirmed.some(track => track.inactivity_state === 'CONFIRMED') ?
+      'Cảnh báo: nghi bất động sau té ngã' : `Phát hiện nghi té ngã: ${confirmed.length} người`;
+    fallTone = 'bad';
+  } else if (suspected.length) { fallText = 'Đang xác nhận nghi té ngã'; fallTone = 'warn'; }
+  else if (recovering) { fallText = 'Người đang đứng dậy sau té ngã'; fallTone = 'warn'; }
+  else if (v2.quality === 'VALID') { fallText = 'Đang theo dõi té ngã'; fallTone = 'good'; }
+  fallStatus.textContent = fallText;
+  fallStatus.className = 'status ' + fallTone;
   $('preview-time').textContent = status.preview_at ? 'Chụp lúc ' + localTime(status.preview_at) : 'Chưa có ảnh';
   const fresh = status.preview_at && Date.now() - new Date(status.preview_at).getTime() <= 2000;
   $('preview-badge').textContent = fresh ? 'Mới cập nhật' : 'Ảnh cũ / mất cập nhật';

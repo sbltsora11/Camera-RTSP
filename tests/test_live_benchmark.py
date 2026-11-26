@@ -85,11 +85,21 @@ def test_short_run_writes_metrics_and_releases_reader_and_lock(tmp_path, monkeyp
     if use_pose:
         monkeypatch.setattr(live, "crop_roi", lambda *_: pytest.fail("Pose must infer the full frame"))
     output = tmp_path / "output"
-    result = run(config, output, .08, Path("pose.onnx") if use_pose else None, profile=profile)
+    model = tmp_path / "pose.onnx"
+    model.write_bytes(b"test model")
+    result = run(config, output, .08, model if use_pose else None, profile=profile)
     assert result["status"] == "completed"
     assert result["processed_frames"] >= 1
     assert result["inference_errors"] == 0
     assert result["profiling_enabled"] == (use_pose and profile)
+    assert result["source_latency_ms"] is None
+    if use_pose:
+        import hashlib
+        assert result["pose_model_sha256"] == hashlib.sha256(model.read_bytes()).hexdigest()
+        assert result["pose_input_region"] == "full_frame"
+    rows = [json.loads(line) for line in (output / "samples.jsonl").read_text().splitlines()]
+    gaps = [b["sample_time"] - a["sample_time"] for a, b in zip(rows, rows[1:])]
+    assert result["sample_gaps"] == timing(gaps)
     if use_pose and profile:
         assert result["profile"] == "test-profile.json"
     else:
