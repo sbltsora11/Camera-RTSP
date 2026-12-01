@@ -69,7 +69,7 @@ def distinct_poses(poses):
     for pose in sorted(poses, key=lambda p: p.detection_score, reverse=True):
         duplicate = False
         for other in kept:
-            if overlap(pose.bbox, other.bbox) <= .65:
+            if overlap(pose.bbox, other.bbox) <= 0:
                 continue
             points, other_points = np.asarray(pose.keypoints), np.asarray(other.keypoints)
             scores, other_scores = np.asarray(pose.keypoint_scores), np.asarray(other.keypoint_scores)

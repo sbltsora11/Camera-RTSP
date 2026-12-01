@@ -29,7 +29,7 @@ class ActivityState:
 class ActivityRules:
     """Geometry baseline. Stillness alone never denotes an emergency."""
 
-    version = "geometry-3"
+    version = "geometry-4"
 
     def __init__(self, *, max_gap: float = 1., confirm_seconds: float = .4,
                  recovery_seconds: float = 2., inactivity_seconds: float = 30., cooldown_seconds: float = 10.):

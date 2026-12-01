@@ -39,7 +39,12 @@ class PoseTracker:
         self.last_time, self.last_frame = sample_time, frame_id
         # Expire individual identities by time as well as ByteTrack's frame buffer.
         self.seen = {key: value for key, value in self.seen.items() if sample_time - value[1] <= self.max_gap}
-        detections = Detections(xyxy=np.asarray([p.bbox for p in poses], dtype=np.float32).reshape(-1, 4),
+        boxes = np.asarray([p.bbox for p in poses], dtype=np.float32).reshape(-1, 4)
+        # Keep the tracking aspect ratio stable as a person rotates from upright to horizontal.
+        centers = (boxes[:, :2] + boxes[:, 2:]) / 2
+        half_sides = (boxes[:, 2:] - boxes[:, :2]).max(axis=1, keepdims=True) / 2
+        tracking_boxes = np.concatenate((centers - half_sides, centers + half_sides), axis=1)
+        detections = Detections(xyxy=tracking_boxes,
                                 confidence=np.asarray([p.detection_score for p in poses], dtype=np.float32),
                                 class_id=np.zeros(len(poses), dtype=int),
                                 data={"pose_index": np.arange(len(poses))})
@@ -53,7 +58,7 @@ class PoseTracker:
         # ByteTrack may match a fall while its smoothed bbox fails the wrapper's 0.5 IoU gate.
         if len(remaining) == len(updated) == 1:
             index, track = remaining[0], updated[0]
-            iou = box_iou_batch(np.asarray([poses[index].bbox]), np.asarray([track.tlbr]))[0, 0]
+            iou = box_iou_batch(tracking_boxes[index:index + 1], np.asarray([track.tlbr]))[0, 0]
             if iou >= .35 and abs(float(track.score) - poses[index].detection_score) < 1e-6:
                 pairs.append((index, track.external_track_id))
         output = []

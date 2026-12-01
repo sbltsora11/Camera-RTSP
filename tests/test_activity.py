@@ -148,6 +148,21 @@ def test_bytetrack_retains_two_people_and_low_score_observation_then_expires_ide
     assert rows and rows[0][0] not in references
 
 
+def test_tracker_keeps_identity_as_falling_persons_box_flattens():
+    tracker = PoseTracker("c6n", fps=15)
+    boxes = [(866, 176, 1183, 656), (845, 210, 1186, 658), (768, 251, 1190, 672),
+             (753, 311, 1184, 660), (692, 380, 1170, 657), (626, 450, 1155, 671),
+             (566, 451, 1109, 681), (546, 457, 1092, 667), (536, 404, 1091, 664)]
+    references = []
+    for index, box in enumerate(boxes):
+        t = index / 15
+        rows = tracker.update([replace(pose(t), bbox=box)], t, index)
+        if index >= 2:
+            assert len(rows) == 1
+            references.append(rows[0][0])
+    assert len(set(references)) == 1
+
+
 def test_pipeline_resets_stream_and_scene_and_blocks_unverified_source():
     pipeline = V2Pipeline("c6n", {})
     image = np.zeros((360, 640, 3), np.uint8)
@@ -176,7 +191,8 @@ def test_duplicate_pose_is_removed_before_tracking_without_blocking_the_person()
     image = np.zeros((360, 640, 3), np.uint8)
     for t in [0., .2, .4, .6]:
         original = pose(t)
-        duplicate = replace(original, detection_score=.6, keypoints=original.keypoints + 1)
+        duplicate = replace(original, bbox=(20, 30, 140, 180), detection_score=.6,
+                            keypoints=original.keypoints + 1)
         rows = pipeline.update(FramePacket("c6n", original.frame_id, original.captured_at_utc, t, image), [duplicate, original], [])
     assert len(rows) == 1 and rows[0]["state"] == "NORMAL"
     assert rows[0]["reason"] == "ok"
