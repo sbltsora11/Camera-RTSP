@@ -29,7 +29,7 @@ class ActivityState:
 class ActivityRules:
     """Geometry baseline. Stillness alone never denotes an emergency."""
 
-    version = "geometry-4"
+    version = "geometry-5"
 
     def __init__(self, *, max_gap: float = 1., confirm_seconds: float = .4,
                  recovery_seconds: float = 2., inactivity_seconds: float = 30., cooldown_seconds: float = 10.):
@@ -119,6 +119,14 @@ class ActivityRules:
             else:
                 state.still_seconds = 0.
                 state.inactivity_state = "NORMAL"
+        elif (lying and angle >= 75 and drop >= .9 and motion is not None and motion >= 1
+              and previous["angle"] >= 65
+              and any(s["angle"] >= 65 and .15 <= now - s["time"] <= .35 for s in recent)
+              and any(angle - s["angle"] >= 20 for s in recent)
+              and now - state.last_event >= self.cooldown_seconds):
+            # The recent poses already show a fast descent, rotation and sustained horizontal posture.
+            state.state, state.fall_reported, state.last_event = "CONFIRMED", True, now
+            events.append("suspected_fall")
         elif state.suspected_at is not None:
             rapid_fall = descending and angle >= 45 and drop >= .8 and motion is not None and motion >= .5 and now - state.suspected_at >= .15
             if rapid_fall or (lying and now - state.suspected_at >= self.confirm_seconds):

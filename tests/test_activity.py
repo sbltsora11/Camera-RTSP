@@ -30,6 +30,28 @@ def fall(rules):
     return rows
 
 
+@pytest.mark.parametrize("hip_step,angles,expected", [
+    (9, [60, 68, 79, 89, 84], ["suspected_fall"]),
+    (0, [60, 68, 79, 89, 84], []),
+    (9, [84, 84, 84, 84, 84], []),
+    (9, [60, 60, 60, 60, 84], []),
+])
+def test_rapid_collapse_needs_descent_rotation_and_sustained_horizontal_pose(hip_step, angles, expected):
+    rules = ActivityRules()
+    events = []
+    for i, angle in enumerate(angles):
+        p = pose(i / 15)
+        hips = np.array([150 + 12 * i, 90 + hip_step * i])
+        radians = np.radians(angle)
+        shoulders = hips - 35 * np.array([np.sin(radians), np.cos(radians)])
+        p.keypoints[:] += [12 * i, hip_step * i]
+        p.keypoints[[5, 6]] = shoulders
+        p.keypoints[[11, 12]] = hips
+        p = replace(p, bbox=(70, 40, 250, 140))
+        events.extend(rules.update("person", p, 640, 360)["events"])
+    assert events == expected
+
+
 def test_rest_sleep_sitting_and_slow_lying_never_alert():
     for lying in [False, True]:
         rules = ActivityRules(inactivity_seconds=10)
