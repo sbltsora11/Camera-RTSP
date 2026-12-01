@@ -32,6 +32,7 @@ def fall(rules):
 
 @pytest.mark.parametrize("hip_step,angles,expected", [
     (9, [60, 68, 79, 89, 84], ["suspected_fall"]),
+    (9, [42, 53, 68, 83], ["suspected_fall"]),
     (0, [60, 68, 79, 89, 84], []),
     (9, [84, 84, 84, 84, 84], []),
     (9, [60, 60, 60, 60, 84], []),
@@ -50,6 +51,31 @@ def test_rapid_collapse_needs_descent_rotation_and_sustained_horizontal_pose(hip
         p = replace(p, bbox=(70, 40, 250, 140))
         events.extend(rules.update("person", p, 640, 360)["events"])
     assert events == expected
+
+
+@pytest.mark.parametrize("gap_end,eligible,expected", [
+    (.55, True, ["suspected_fall"]),
+    (.75, True, []),
+    (.55, False, []),
+])
+def test_only_brief_low_confidence_on_same_eligible_track_preserves_fall_history(gap_end, eligible, expected):
+    rules = ActivityRules()
+    for t in [0., .2, .4]:
+        observe(rules, t, lying=t == .4)
+    uncertain = replace(pose(gap_end, lying=True), detection_score=.25)
+    row = rules.update("c6n:1", uncertain, 640, 360, eligible=eligible)
+    assert row["state"] == "UNKNOWN" and row["events"] == []
+    if gap_end < .65:
+        assert observe(rules, .65, lying=True)["events"] == []
+    assert observe(rules, .8, lying=True)["events"] == expected
+
+
+def test_fall_confirmation_boundary_is_stable_with_a_monotonic_clock_offset():
+    rules = ActivityRules()
+    for t in [0., .2, .4]:
+        row = observe(rules, 10_000 + t, lying=t == .4)
+    assert row["state"] == "SUSPECTED"
+    assert observe(rules, 10_000.8, lying=True)["events"] == ["suspected_fall"]
 
 
 def test_rest_sleep_sitting_and_slow_lying_never_alert():

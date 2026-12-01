@@ -29,7 +29,7 @@ class ActivityState:
 class ActivityRules:
     """Geometry baseline. Stillness alone never denotes an emergency."""
 
-    version = "geometry-5"
+    version = "geometry-6"
 
     def __init__(self, *, max_gap: float = 1., confirm_seconds: float = .4,
                  recovery_seconds: float = 2., inactivity_seconds: float = 30., cooldown_seconds: float = 10.):
@@ -60,9 +60,16 @@ class ActivityRules:
             return {"track_ref": reference, "state": state.state, "events": [], "reason": "duplicate_or_late_sample"}
         state.last_seen, state.last_frame = now, pose.frame_id
         if not eligible or quality.status != "VALID":
+            if (eligible and quality.reason == "low_detection_score" and not state.fall_reported
+                    and previous is not None and now - previous["time"] <= .3):
+                # Keep recent valid poses for this track while confidence briefly drops during a fall.
+                state.state, state.reason = "UNKNOWN", quality.reason
+                return {"track_ref": reference, "state": state.state, "events": [],
+                        "quality": quality.status, "reason": state.reason}
             self.gap(reference, "outside_roi" if not eligible else quality.reason)
             return {"track_ref": reference, "state": "UNKNOWN", "events": [], "quality": quality.status, "reason": state.reason}
-        if previous is not None and now - previous["time"] > self.max_gap:
+        if previous is not None and now - previous["time"] > (
+                min(.3, self.max_gap) if state.reason == "low_detection_score" else self.max_gap):
             self.gap(reference, "sample_gap")
             previous = None
         points = np.asarray(pose.keypoints)
@@ -121,7 +128,8 @@ class ActivityRules:
                 state.inactivity_state = "NORMAL"
         elif (lying and angle >= 75 and drop >= .9 and motion is not None and motion >= 1
               and previous["angle"] >= 65
-              and any(s["angle"] >= 65 and .15 <= now - s["time"] <= .35 for s in recent)
+              and ((drop >= 1.1 and motion >= 1.5)
+                   or any(s["angle"] >= 65 and .15 <= now - s["time"] <= .35 for s in recent))
               and any(angle - s["angle"] >= 20 for s in recent)
               and now - state.last_event >= self.cooldown_seconds):
             # The recent poses already show a fast descent, rotation and sustained horizontal posture.
@@ -129,7 +137,7 @@ class ActivityRules:
             events.append("suspected_fall")
         elif state.suspected_at is not None:
             rapid_fall = descending and angle >= 45 and drop >= .8 and motion is not None and motion >= .5 and now - state.suspected_at >= .15
-            if rapid_fall or (lying and now - state.suspected_at >= self.confirm_seconds):
+            if rapid_fall or (lying and now - state.suspected_at + 1e-6 >= self.confirm_seconds):
                 state.state, state.fall_reported, state.last_event = "CONFIRMED", True, now
                 events.append("suspected_fall")
             elif not lying and not descending:
