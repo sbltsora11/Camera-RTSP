@@ -33,14 +33,27 @@ from camera_guard.storage.clips import ClipRecorder
 LOG = logging.getLogger(__name__)
 
 
+def validate_demo_video(path: Path) -> None:
+    with path.open("rb") as file:
+        if file.read(8)[4:] != b"ftyp":
+            raise ValueError("Tệp tải lên phải là video MP4")
+    capture = cv2.VideoCapture(str(path), cv2.CAP_FFMPEG)
+    try:
+        pixels = capture.get(cv2.CAP_PROP_FRAME_WIDTH) * capture.get(cv2.CAP_PROP_FRAME_HEIGHT)
+        if not capture.isOpened() or not 0 < pixels <= 16_000_000 or not capture.read()[0]:
+            raise ValueError("Không đọc được video MP4 hoặc độ phân giải quá lớn")
+    finally:
+        capture.release()
+
+
 class CameraGuard:
-    def __init__(self, config_path: Path, *, demo_video: Path | None = None):
+    def __init__(self, config_path: Path, *, demo: bool = False, demo_video: Path | None = None):
         self.root = Path.cwd().resolve()
         load_env(self.root / ".env")
         self.config = ConfigStore(config_path)
-        self.demo_video = demo_video
-        self.demo_state = "ready"
-        if demo_video:
+        self.demo = demo or demo_video is not None
+        self.demo_uploading = False
+        if self.demo:
             camera = self.config.data["cameras"][0]
             camera.update(name="Video demo", roi=[], schedule=[])
             camera["v2"] = v2_settings(camera) | dict(
@@ -49,8 +62,13 @@ class CameraGuard:
         _, settings = self.config.snapshot()
         self.camera = settings["cameras"][0]
         self.data_dir = (self.root / settings["storage"]["directory"]).resolve()
-        if demo_video:
+        if self.demo:
             self.data_dir /= "demo"
+            uploaded = self.data_dir / "upload.mp4"
+            if demo_video is None and uploaded.is_file():
+                demo_video = uploaded
+        self.demo_video = demo_video
+        self.demo_state = "ready" if demo_video else "empty"
         self.store = Store(self.data_dir / "events.sqlite3")
         self.store.bind_sessions_to_password(os.getenv("WEB_ADMIN_PASSWORD_HASH", ""))
         self.instance_lock = InstanceLock(self.data_dir / ".instance.lock")
@@ -66,7 +84,7 @@ class CameraGuard:
         self.reader: CameraReader | None = None
         self.threads: list[threading.Thread] = []
         self.presence = Presence(int(self.camera["confirm_frames"]), float(self.camera["absence_seconds"]), active=self.store.state("presence_active", "0") == "1")
-        self.telegram = Telegram("", "") if demo_video else Telegram(os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", ""))
+        self.telegram = Telegram("", "") if self.demo else Telegram(os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", ""))
         self.delivery = DeliveryWorker(self.store, self.telegram, self.stop, self.control_lock, lambda: self.camera["name"])
         self.last_inference: datetime | None = None
         self.fps = 0.0
@@ -92,7 +110,7 @@ class CameraGuard:
         self.instance_lock.acquire()
         self.store.recover_clips()
         self.clips.start()
-        if self.demo_video:
+        if self.demo:
             self._thread(self._retention, "retention")
             return
         _, settings = self.config.snapshot()
@@ -123,7 +141,7 @@ class CameraGuard:
         if self.reader:
             self.reader.shutdown()
         for thread in self.threads:
-            thread.join(timeout=25 if self.demo_video else 4)
+            thread.join(timeout=25 if self.demo else 4)
         if self.pose_detector is not None:
             self.pose_detector.close()
         self.clips.close()
@@ -132,7 +150,7 @@ class CameraGuard:
 
     def play_demo(self) -> bool:
         with self.control_lock:
-            if not self.demo_video or self.demo_state == "playing" or self.stop.is_set():
+            if not self.demo_video or self.demo_uploading or self.demo_state == "playing" or self.stop.is_set():
                 return False
             self.demo_state = "playing"
             self.camera_error = self.v2_error = None
@@ -146,6 +164,15 @@ class CameraGuard:
             self.threads = [thread for thread in self.threads if thread.is_alive()]
             self._thread(self._play_demo, "demo-video")
             return True
+
+    def replace_demo_video(self, temporary: Path) -> None:
+        with self.control_lock:
+            self.demo_video = temporary.replace(self.data_dir / "upload.mp4")
+            self.demo_state = "ready"
+            self.camera_error = self.v2_error = None
+            self._reset_v2("demo_upload")
+            with self.preview_lock:
+                self.preview = self.preview_at = None
 
     def _play_demo(self) -> None:
         capture = cv2.VideoCapture()
@@ -328,7 +355,7 @@ class CameraGuard:
                         if not config[key]:
                             continue
                         event_id = uuid.uuid4().hex
-                        if not self.demo_video:
+                        if not self.demo:
                             self.delivery.track_confirmation(event_id, time.monotonic())
                         photo = render_photo(frame.image, [Detection(*row["bbox"], 1.)],
                                              poses=[pose for pose in poses if pose.bbox == tuple(row["bbox"])], tracks=[row])
@@ -336,7 +363,7 @@ class CameraGuard:
                         self.store.create_event(event_id, camera["id"], frame.captured_at.isoformat(), str(path), kind,
                                                 track_ref=row["track_ref"], rule_version=self.v2_pipeline.rules.version,
                                                 model_version="rtmo-s:" + detector.path_hash, clip_pending=True,
-                                                notify=self.demo_video is None)
+                                                notify=not self.demo)
                         if not self.clips.request(event_id, frame.received_mono):
                             self.store.set_clip(event_id, "failed")
                 self.v2_latencies.append((time.monotonic() - frame.received_mono) * 1000)
@@ -477,7 +504,7 @@ class CameraGuard:
         camera = settings["cameras"][0]
         enabled = self.store.state("manual_enabled", "1") == "1"
         in_schedule = schedule_active(datetime.now(timezone.utc), camera.get("schedule", []))
-        last_frame = self.reader.last_frame if self.reader else self.preview_at if self.demo_video else None
+        last_frame = self.reader.last_frame if self.reader else self.preview_at if self.demo else None
         fresh = bool(last_frame and (datetime.now(timezone.utc) - last_frame).total_seconds() <= 2)
         state = "paused" if not enabled else "outside_schedule" if not in_schedule else "camera_offline" if not fresh else "model_error" if not self.detector or self.detector_error else "monitoring"
         inference_fresh = bool(self.last_inference and (datetime.now(timezone.utc) - self.last_inference).total_seconds() <= 2)
@@ -495,7 +522,8 @@ class CameraGuard:
               "source_freshness": "waived" if v2_settings(camera)["source_freshness_waived"] else "unverified",
               "tracks": self.v2_rows if v2_fresh else []}
         result = {"camera_id": camera["id"], "camera_name": camera["name"], "state": state, "manual_enabled": enabled, "in_schedule": in_schedule, "camera_connected": fresh, "camera_error": self.reader.error if self.reader and self.reader.error else self.camera_error, "last_frame_at": last_frame.isoformat() if last_frame else None, "preview_at": self.preview_at.isoformat() if self.preview_at else None, "last_inference_at": self.last_inference.isoformat() if self.last_inference else None, "backend": self.detector.backend if self.detector else "unavailable", "fps": round(self.fps, 1) if inference_fresh else 0.0, "model_error": self.detector_error, "telegram_configured": self.telegram.configured, "telegram_error": self.delivery.error, "v2": v2}
-        if self.demo_video:
+        if self.demo:
             result["demo_state"] = self.demo_state
+            result["demo_uploading"] = self.demo_uploading
             result["state"] = "monitoring" if self.demo_state == "playing" else self.demo_state
         return result

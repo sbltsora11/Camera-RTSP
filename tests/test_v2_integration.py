@@ -71,22 +71,42 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
     monkeypatch.setattr("camera_guard.app.V2Pipeline.update", update)
     monkeypatch.setattr("camera_guard.app.PoseWorker", lambda _: SimpleNamespace(
         estimate=lambda *_: [], path_hash="demo-hash", backend="test", close=lambda: None))
-    app = create_app(config, demo_video=video)
+    app = create_app(config, demo=True)
     endpoint = "/api/v1/demo/play"
+    upload_endpoint = "/api/v1/demo/video"
+    mp4 = video.read_bytes()
     with TestClient(app) as client:
         guard = app.state.guard
         assert guard.reader is None and not guard.telegram.configured
         assert client.post(endpoint).status_code == 401
+        assert client.put(upload_endpoint, content=mp4).status_code == 401
         csrf = client.post("/api/v1/auth/login", json={"password": "demo-test-password"}).json()["csrf"]
         assert client.cookies.get("guard_demo_session") and not client.cookies.get("guard_session")
-        assert 'id="demo-play"' in client.get("/").text
+        html = client.get("/").text
+        assert 'id="demo-play"' in html and 'id="demo-file"' in html
         assert client.post(endpoint).status_code == 403
+        assert client.put(upload_endpoint, content=mp4).status_code == 403
         headers = {"X-CSRF-Token": csrf}
+        upload_headers = headers | {"Content-Type": "video/mp4"}
         assert client.post("/api/v1/notifications/telegram/test", headers=headers).status_code == 403
+        assert client.get("/api/v1/status").json()["demo_state"] == "empty"
+        assert client.post(endpoint, headers=headers).status_code == 409
+        assert client.put(upload_endpoint, headers=headers, content=mp4).status_code == 415
+        assert client.put(upload_endpoint, headers=upload_headers, content=mp4).status_code == 200
+        assert client.get("/api/v1/status").json()["demo_state"] == "ready"
+        assert guard.demo_video == tmp_path / "data/demo/upload.mp4"
+        assert client.put(upload_endpoint, headers=upload_headers, content=b"invalid").status_code == 422
+        with monkeypatch.context() as limited:
+            limited.setattr("camera_guard.api.app.DEMO_UPLOAD_LIMIT", len(mp4) - 1)
+            assert client.put(upload_endpoint, headers=upload_headers, content=mp4).status_code == 413
+            assert client.put(upload_endpoint, headers=upload_headers, content=iter([mp4])).status_code == 413
+        assert guard.demo_video.read_bytes() == mp4
+        assert not (guard.data_dir / ".upload.tmp").exists()
 
         for count in (1, 2):
             assert client.post(endpoint, headers=headers).status_code == 200
             assert client.post(endpoint, headers=headers).status_code == 409
+            assert client.put(upload_endpoint, headers=upload_headers, content=mp4).status_code == 409
             deadline = time.monotonic() + 4
             while guard.status()["demo_state"] == "playing" and time.monotonic() < deadline:
                 time.sleep(.02)
@@ -104,12 +124,12 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
                 clip = client.get(clip_url)
             assert clip.status_code == 200 and clip.headers["content-type"] == "video/mp4"
 
-        video.write_bytes(b"invalid mp4")
-        assert client.post(endpoint, headers=headers).status_code == 200
-        deadline = time.monotonic() + 4
-        while guard.status()["demo_state"] == "playing" and time.monotonic() < deadline:
-            time.sleep(.02)
-        assert guard.status()["demo_state"] == "error"
+        assert client.put(upload_endpoint, headers=upload_headers, content=mp4).status_code == 200
+        assert client.get("/api/v1/status").json()["demo_state"] == "ready"
+        assert client.get("/api/v1/cameras/c6n/preview.jpg").status_code == 503
+    with TestClient(create_app(config, demo=True)) as restarted:
+        restarted.post("/api/v1/auth/login", json={"password": "demo-test-password"}).raise_for_status()
+        assert restarted.get("/api/v1/status").json()["demo_state"] == "ready"
     assert config.read_bytes() == original_config
     assert not (tmp_path / "data/events.sqlite3").exists()
 

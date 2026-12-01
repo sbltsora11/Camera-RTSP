@@ -19,13 +19,15 @@ V2 đã có **baseline thử nghiệm tích hợp**: RTMO-s/ByteTrack, kiểm tr
 
 ## Demo video MP4
 
-Từ thư mục dự án, chạy với đường dẫn đến một file MP4 trên máy:
+Từ thư mục dự án, chạy:
 
 ```powershell
-.venv\Scripts\python -m camera_guard --config config/config.yaml --demo-video "C:\videos\demo.mp4"
+.venv\Scripts\python -m camera_guard --config config/config.yaml --demo
 ```
 
-Mở http://127.0.0.1:8001, đăng nhập bằng mật khẩu quản trị và bấm **Phát video**. Dashboard hiển thị khung xương và sự kiện do V2 tạo trong lúc phát. Khi video kết thúc, bấm **Phát lại** để chạy từ đầu. Đổi file bằng cách khởi động lại tiến trình demo với đường dẫn mới.
+Mở http://127.0.0.1:8001 và đăng nhập bằng mật khẩu quản trị. Chọn file MP4 tối đa 100 MB, bấm **Tải video lên**, rồi bấm **Phát video**. Dashboard hiển thị khung xương và sự kiện do V2 tạo trong lúc phát. Khi video kết thúc, bấm **Phát lại** hoặc tải clip khác ngay trên dashboard.
+
+Demo giữ một file tải lên gần nhất và mở lại file đó khi chạy `--demo`. Có thể mở với một clip có sẵn bằng `--demo-video "C:\videos\demo.mp4"`.
 
 Demo dùng toàn khung hình và model pose trong cấu hình. Ảnh, clip và lịch sử demo nằm dưới `data/demo/` theo mặc định. Phiên demo chỉ chạy trên máy này, không kết nối camera và không gửi Telegram.
 

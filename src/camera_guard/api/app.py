@@ -6,19 +6,23 @@ from datetime import datetime, time as clock_time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from anyio import open_file
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
+from starlette.requests import ClientDisconnect
 
 from camera_guard.api.auth import check_origin, create_session, delete_session, session, verify_password
-from camera_guard.app import CameraGuard
+from camera_guard.app import CameraGuard, validate_demo_video
 from camera_guard.config import ConfigError
 from camera_guard.notifications.telegram import TelegramError
 
 WEB_ROOT = Path(__file__).resolve().parents[1] / "web"
 templates = Jinja2Templates(directory=str(WEB_ROOT / "templates"))
+DEMO_UPLOAD_LIMIT = 100 * 1024 * 1024
 
 
 class LoginBody(BaseModel):
@@ -38,14 +42,14 @@ class FeedbackBody(BaseModel):
     verdict: str
 
 
-def create_app(config_path: Path, *, demo_video: Path | None = None) -> FastAPI:
-    demo = demo_video is not None
+def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None = None) -> FastAPI:
+    demo = demo or demo_video is not None
     session_cookie = "guard_demo_session" if demo else "guard_session"
     csrf_cookie = "guard_demo_csrf" if demo else "guard_csrf"
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        guard = CameraGuard(config_path, demo_video=demo_video)
+        guard = CameraGuard(config_path, demo=demo, demo_video=demo_video)
         app.state.guard = guard
         try:
             guard.start()
@@ -109,8 +113,42 @@ def create_app(config_path: Path, *, demo_video: Path | None = None) -> FastAPI:
         def play_demo(request: Request):
             session(request, csrf=True)
             if not request.app.state.guard.play_demo():
-                raise HTTPException(409, "Video đang phát hoặc ứng dụng đang dừng")
+                raise HTTPException(409, "Cần có video sẵn sàng để phát")
             return {"ok": True}
+
+        @app.put("/api/v1/demo/video")
+        async def upload_demo_video(request: Request):
+            await run_in_threadpool(session, request, csrf=True)
+            if request.headers.get("content-type") != "video/mp4":
+                raise HTTPException(415, "Hãy chọn tệp MP4")
+            size = request.headers.get("content-length", "")
+            if size.isdecimal() and int(size) > DEMO_UPLOAD_LIMIT:
+                raise HTTPException(413, "Video vượt quá giới hạn 100 MB")
+            guard = request.app.state.guard
+            with guard.control_lock:
+                if guard.demo_uploading or guard.demo_state == "playing" or guard.stop.is_set():
+                    raise HTTPException(409, "Hãy chờ video phát hoặc tải xong")
+                guard.demo_uploading = True
+            temporary = guard.data_dir / ".upload.tmp"
+            try:
+                total = 0
+                async with await open_file(temporary, "wb") as file:
+                    async for chunk in request.stream():
+                        total += len(chunk)
+                        if total > DEMO_UPLOAD_LIMIT:
+                            raise HTTPException(413, "Video vượt quá giới hạn 100 MB")
+                        await file.write(chunk)
+                await run_in_threadpool(validate_demo_video, temporary)
+                await run_in_threadpool(guard.replace_demo_video, temporary)
+                return {"ok": True}
+            except (ValueError, ClientDisconnect) as exc:
+                raise HTTPException(422, "Video tải lên không hợp lệ") from exc
+            finally:
+                try:
+                    temporary.unlink(missing_ok=True)
+                finally:
+                    with guard.control_lock:
+                        guard.demo_uploading = False
 
     @app.get("/api/v1/cameras/{camera_id}/preview.jpg")
     def preview(request: Request, camera_id: str):

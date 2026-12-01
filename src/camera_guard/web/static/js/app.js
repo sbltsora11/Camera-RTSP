@@ -21,6 +21,7 @@ let statusBusy = false;
 let previewBusy = false;
 let eventsBusy = false;
 let recentBusy = false;
+let demoUploadBusy = false;
 
 function csrf() {
   const name = demo ? 'guard_demo_csrf=' : 'guard_csrf=';
@@ -108,10 +109,12 @@ function renderStatus(status) {
   $('preview-badge').className = 'status ' + (fresh ? 'good' : 'warn');
   if (demo) {
     const state = status.demo_state;
-    const playback = { ready: 'Sẵn sàng phát', playing: 'Đang phát', finished: 'Đã hết video', error: 'Lỗi phát video' };
+    const playback = { empty: 'Chưa có video', ready: 'Sẵn sàng phát', playing: 'Đang phát', finished: 'Đã hết video', error: 'Lỗi phát video' };
+    const busy = demoUploadBusy || status.demo_uploading || state === 'playing';
     badge.textContent = playback[state];
     badge.className = 'status ' + ({ playing: 'good', error: 'bad' }[state] || 'neutral');
-    $('demo-play').disabled = state === 'playing';
+    $('demo-play').disabled = busy || state === 'empty';
+    $('demo-file').disabled = $('demo-upload-button').disabled = busy;
     $('demo-play').textContent = state === 'finished' || state === 'error' ? 'Phát lại' : 'Phát video';
     $('demo-message').textContent = status.camera_error || (state === 'playing' && !status.preview_at ? 'Đang chuẩn bị video…' : '');
     $('camera-status').textContent = playback[state];
@@ -119,6 +122,7 @@ function renderStatus(status) {
     $('preview-time').textContent = status.preview_at ? 'Cập nhật lúc ' + localTime(status.preview_at) : 'Chưa có khung hình';
     $('preview-badge').textContent = playback[state];
     $('preview-badge').className = badge.className;
+    $('preview-empty').textContent = state === 'empty' ? 'Tải video MP4 lên để bắt đầu.' : 'Bấm Phát video để bắt đầu.';
     if (state !== 'playing') {
       fallStatus.textContent = state === 'finished' ? 'Đã phân tích xong video' : 'Đang chờ video';
       fallStatus.className = 'status neutral';
@@ -134,7 +138,7 @@ async function loadStatus() {
     $('main-status').textContent = 'Web mất kết nối';
     $('main-status').className = 'status bad';
     $('monitor-button').disabled = true;
-    if (demo) $('demo-play').disabled = true;
+    if (demo) $('demo-play').disabled = $('demo-file').disabled = $('demo-upload-button').disabled = true;
   } finally { statusBusy = false; }
 }
 
@@ -559,6 +563,34 @@ $('test-telegram').onclick = async () => {
   try { $('test-result').textContent = (await api('/api/v1/notifications/telegram/test', { method: 'POST' })).message; }
   catch (error) { $('test-result').textContent = error.message; }
   finally { button.disabled = false; }
+};
+
+if (demo) $('demo-upload').onsubmit = async event => {
+  event.preventDefault();
+  const file = $('demo-file').files[0];
+  const result = $('demo-upload-result');
+  if (!file || !/\.mp4$/i.test(file.name)) {
+    result.textContent = 'Hãy chọn tệp MP4.';
+    return;
+  }
+  if (file.size > 100 * 1024 * 1024) {
+    result.textContent = 'Video vượt quá giới hạn 100 MB.';
+    return;
+  }
+  demoUploadBusy = true;
+  $('demo-play').disabled = $('demo-file').disabled = $('demo-upload-button').disabled = true;
+  result.textContent = 'Đang tải video…';
+  try {
+    await api('/api/v1/demo/video', { method: 'PUT', headers: { 'Content-Type': 'video/mp4' }, body: file });
+    event.target.reset();
+    result.textContent = `Đã tải ${file.name}. Bấm Phát video để phân tích.`;
+    await loadPreview();
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    demoUploadBusy = false;
+    await loadStatus();
+  }
 };
 
 if (demo) $('demo-play').onclick = async () => {
