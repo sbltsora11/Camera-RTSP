@@ -9,6 +9,7 @@ from camera_guard.rules.activity import ActivityRules
 from camera_guard.rules.roi import in_roi
 
 V2_FPS = 6  # Leave headroom over the 5 FPS baseline for capture jitter and reconnects.
+VIDEO_REPLAY_FPS = 15
 
 
 class V2Pipeline:

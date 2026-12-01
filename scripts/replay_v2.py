@@ -14,7 +14,7 @@ import cv2
 from camera_guard.domain.types import FramePacket
 from camera_guard.inference.pose import PoseDetector
 from camera_guard.rules.activity import ActivityRules
-from camera_guard.rules.v2 import V2Pipeline
+from camera_guard.rules.v2 import VIDEO_REPLAY_FPS, V2Pipeline
 
 
 def replay(videos: list[Path], output: Path, model: Path, rgb_right: bool = False) -> dict:
@@ -29,8 +29,8 @@ def replay(videos: list[Path], output: Path, model: Path, rgb_right: bool = Fals
             fps = capture.get(cv2.CAP_PROP_FPS)
             if not capture.isOpened() or not math.isfinite(fps) or fps <= 0:
                 raise ValueError("Cannot read constant-FPS video")
-            stride = max(1, round(fps / 5))
-            pipeline = V2Pipeline(video.stem, {"source_freshness_waived": True}, fps=max(1, round(fps / stride)))
+            sample_fps = min(fps, VIDEO_REPLAY_FPS)
+            pipeline = V2Pipeline(video.stem, {"source_freshness_waived": True}, fps=max(1, round(sample_fps)))
             counters, identities, events = Counter(), set(), []
             sequence = 0
             first_timestamp, last_timestamp, next_sample = None, None, 0.
@@ -53,7 +53,7 @@ def replay(videos: list[Path], output: Path, model: Path, rgb_right: bool = Fals
                     sample_time = timestamp - first_timestamp
                     if sample_time + 1e-6 < next_sample:
                         continue
-                    next_sample = (math.floor((sample_time + 1e-6) * 5) + 1) / 5
+                    next_sample = (math.floor((sample_time + 1e-6) * VIDEO_REPLAY_FPS) + 1) / VIDEO_REPLAY_FPS
                     if rgb_right:
                         if image.shape[:2] != (240, 640):
                             raise ValueError("RGB-right only supports confirmed 640x240 depth/RGB samples")
@@ -73,7 +73,7 @@ def replay(videos: list[Path], output: Path, model: Path, rgb_right: bool = Fals
             if sequence > 1 and last_timestamp == first_timestamp:
                 raise ValueError("Decoder did not provide increasing video timestamps")
             reports.append({"video": video.name, "video_sha256": hashlib.sha256(video.read_bytes()).hexdigest(),
-                            "video_fps": fps, "sample_fps": min(fps, 5.), "time_source": "decoded_POS_MSEC",
+                            "video_fps": fps, "sample_fps": sample_fps, "time_source": "decoded_POS_MSEC",
                             "counts": dict(counters), "track_fragments": len(identities), "events": events})
         finally:
             capture.release()

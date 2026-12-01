@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 import time
@@ -18,7 +19,7 @@ from camera_guard.capture.ffmpeg import CameraReader
 from camera_guard.config import ConfigStore, load_env, v2_settings
 from camera_guard.domain.types import Detection, FramePacket, PersonPose
 from camera_guard.inference.pose_worker import PoseWorker, PoseWorkerError
-from camera_guard.rules.v2 import V2Pipeline, V2_FPS
+from camera_guard.rules.v2 import VIDEO_REPLAY_FPS, V2_FPS, V2Pipeline
 from camera_guard.inference.person import PersonDetector
 from camera_guard.notifications.telegram import Telegram
 from camera_guard.notifications.worker import DeliveryWorker
@@ -185,6 +186,7 @@ class CameraGuard:
                 if not self._load_pose(revision, settings["model"], self.camera["id"], v2_settings(self.camera)):
                     return
             first, last, sequence, decoded = None, None, 0, 0
+            next_sample = 0.
             while not self.stop.is_set():
                 ok, image = capture.read()
                 if not ok:
@@ -198,10 +200,14 @@ class CameraGuard:
                 last = pts
                 if first is None:
                     first, start = pts, time.monotonic()
-                deadline = start + (pts - first)
+                sample_time = pts - first
+                deadline = start + sample_time
                 if self.stop.wait(max(0., deadline - time.monotonic())):
                     return
                 sequence += 1
+                if sample_time + 1e-6 < next_sample:
+                    continue
+                next_sample = (math.floor((sample_time + 1e-6) * VIDEO_REPLAY_FPS) + 1) / VIDEO_REPLAY_FPS
                 frame = FramePacket(self.camera["id"], sequence, datetime.now(timezone.utc), deadline, image)
                 poses = self._process_v2(frame)
                 if self.v2_error:
@@ -308,17 +314,20 @@ class CameraGuard:
                 detector.close()
                 return False
             self.pose_detector = detector
-            self.v2_pipeline = V2Pipeline(camera_id, config)
+            self.v2_pipeline = V2Pipeline(camera_id, config, fps=VIDEO_REPLAY_FPS if self.demo else V2_FPS)
             return True
 
     def _process_v2(self, frame) -> list[PersonPose] | None:
         revision, settings = self.config.snapshot()
         camera = settings["cameras"][0]
         config = v2_settings(camera)
-        now = time.monotonic()
-        if not config["enabled"] or now < self._next_pose_mono:
+        if not config["enabled"]:
             return
-        self._next_pose_mono = max(self._next_pose_mono + 1 / V2_FPS, now)
+        if not self.demo:
+            now = time.monotonic()
+            if now < self._next_pose_mono:
+                return
+            self._next_pose_mono = max(self._next_pose_mono + 1 / V2_FPS, now)
         if self.store.state("manual_enabled", "1") != "1" or not schedule_active(datetime.now(timezone.utc), camera.get("schedule", [])):
             self._reset_v2("paused_or_outside_schedule")
             return

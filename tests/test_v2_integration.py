@@ -55,10 +55,10 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
     config = config_file(tmp_path)
     original_config = config.read_bytes()
     video = tmp_path / "demo.mp4"
-    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 5, (100, 100))
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 30, (100, 100))
     assert writer.isOpened()
     try:
-        for _ in range(3):
+        for _ in range(13):
             writer.write(np.full((100, 100, 3), 25, np.uint8))
     finally:
         writer.release()
@@ -111,6 +111,7 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
             while guard.status()["demo_state"] == "playing" and time.monotonic() < deadline:
                 time.sleep(.02)
             assert guard.status()["demo_state"] == "finished"
+            assert guard.status()["v2"]["processed_frames"] == 7
             assert client.get("/api/v1/cameras/c6n/preview.jpg").headers["content-type"] == "image/jpeg"
             items = client.get("/api/v1/events?status=demo").json()["items"]
             assert len(items) == count
@@ -244,15 +245,15 @@ def test_replay_keeps_video_time_and_never_sends(tmp_path, monkeypatch):
     monkeypatch.setattr(replay.cv2, "VideoCapture", Capture)
     monkeypatch.setattr(replay, "PoseDetector", lambda *_: SimpleNamespace(path_hash="test", estimate=lambda *_: []))
     report = replay.replay([source], tmp_path / "replay", Path("model"), True)
-    assert report["reports"][0]["counts"]["frames"] == 6
+    assert report["reports"][0]["counts"]["frames"] == 16
     rows = [json.loads(line) for line in (tmp_path / "replay/sample.jsonl").read_text().splitlines()]
-    assert [row["sample_time"] for row in rows] == pytest.approx([0., .2, .4, .6, .8, 1.])
+    assert [row["sample_time"] for row in rows] == pytest.approx([i / 15 for i in range(16)])
     # A duplicate PTS is skipped, without manufacturing elapsed time or a sample.
     monkeypatch.setattr(Capture, "get", lambda self, key: 30. if key == replay.cv2.CAP_PROP_FPS else max(0, self.index - 2) / 30 * 1000)
     report = replay.replay([source], tmp_path / "duplicate-clock", Path("model"), True)
     assert report["reports"][0]["counts"]["duplicate_timestamps"] == 1
     rows = [json.loads(line) for line in (tmp_path / "duplicate-clock/sample.jsonl").read_text().splitlines()]
-    assert [row["sample_time"] for row in rows] == pytest.approx([0., .2, .4, .6, .8])
+    assert [row["sample_time"] for row in rows] == pytest.approx([i / 15 for i in range(15)])
     monkeypatch.setattr(Capture, "get", lambda self, key: 30. if key == replay.cv2.CAP_PROP_FPS else (0. if self.index == 10 else (self.index - 1) / 30 * 1000))
     with pytest.raises(ValueError, match="increasing video timestamps"):
         replay.replay([source], tmp_path / "backward-clock", Path("model"), True)
