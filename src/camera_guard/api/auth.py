@@ -33,7 +33,7 @@ def check_origin(request: Request) -> None:
 
 
 def session(request: Request, csrf: bool = False) -> None:
-    token = request.cookies.get("guard_session", "")
+    token = request.cookies.get(request.app.state.session_cookie, "")
     if not token:
         raise HTTPException(401, "Cần đăng nhập")
     token_hash = hashlib.sha256(token.encode()).hexdigest()
@@ -59,7 +59,7 @@ def create_session(request: Request) -> tuple[str, str]:
 
 
 def delete_session(request: Request) -> None:
-    token = request.cookies.get("guard_session", "")
+    token = request.cookies.get(request.app.state.session_cookie, "")
     store = request.app.state.guard.store
     with store.lock:
         store.db.execute("DELETE FROM sessions WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))

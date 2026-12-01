@@ -16,7 +16,7 @@ import numpy as np
 from camera_guard.capture.buffer import LatestFrame
 from camera_guard.capture.ffmpeg import CameraReader
 from camera_guard.config import ConfigStore, load_env, v2_settings
-from camera_guard.domain.types import Detection, PersonPose
+from camera_guard.domain.types import Detection, FramePacket, PersonPose
 from camera_guard.inference.pose_worker import PoseWorker, PoseWorkerError
 from camera_guard.rules.v2 import V2Pipeline, V2_FPS
 from camera_guard.inference.person import PersonDetector
@@ -34,13 +34,23 @@ LOG = logging.getLogger(__name__)
 
 
 class CameraGuard:
-    def __init__(self, config_path: Path):
+    def __init__(self, config_path: Path, *, demo_video: Path | None = None):
         self.root = Path.cwd().resolve()
         load_env(self.root / ".env")
         self.config = ConfigStore(config_path)
+        self.demo_video = demo_video
+        self.demo_state = "ready"
+        if demo_video:
+            camera = self.config.data["cameras"][0]
+            camera.update(name="Video demo", roi=[], schedule=[])
+            camera["v2"] = v2_settings(camera) | dict(
+                enabled=True, fall_enabled=True, inactivity_enabled=True, source_freshness_waived=True
+            )
         _, settings = self.config.snapshot()
         self.camera = settings["cameras"][0]
         self.data_dir = (self.root / settings["storage"]["directory"]).resolve()
+        if demo_video:
+            self.data_dir /= "demo"
         self.store = Store(self.data_dir / "events.sqlite3")
         self.store.bind_sessions_to_password(os.getenv("WEB_ADMIN_PASSWORD_HASH", ""))
         self.instance_lock = InstanceLock(self.data_dir / ".instance.lock")
@@ -56,7 +66,7 @@ class CameraGuard:
         self.reader: CameraReader | None = None
         self.threads: list[threading.Thread] = []
         self.presence = Presence(int(self.camera["confirm_frames"]), float(self.camera["absence_seconds"]), active=self.store.state("presence_active", "0") == "1")
-        self.telegram = Telegram(os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", ""))
+        self.telegram = Telegram("", "") if demo_video else Telegram(os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", ""))
         self.delivery = DeliveryWorker(self.store, self.telegram, self.stop, self.control_lock, lambda: self.camera["name"])
         self.last_inference: datetime | None = None
         self.fps = 0.0
@@ -82,6 +92,9 @@ class CameraGuard:
         self.instance_lock.acquire()
         self.store.recover_clips()
         self.clips.start()
+        if self.demo_video:
+            self._thread(self._retention, "retention")
+            return
         _, settings = self.config.snapshot()
         model = settings["model"]
         try:
@@ -110,12 +123,78 @@ class CameraGuard:
         if self.reader:
             self.reader.shutdown()
         for thread in self.threads:
-            thread.join(timeout=4)
+            thread.join(timeout=25 if self.demo_video else 4)
         if self.pose_detector is not None:
             self.pose_detector.close()
         self.clips.close()
         self.store.close()
         self.instance_lock.release()
+
+    def play_demo(self) -> bool:
+        with self.control_lock:
+            if not self.demo_video or self.demo_state == "playing" or self.stop.is_set():
+                return False
+            self.demo_state = "playing"
+            self.camera_error = self.v2_error = None
+            self._reset_v2("demo_replay")
+            self._next_pose_mono = 0.
+            self.v2_first_sample = self.v2_last_sequence = None
+            self.v2_processed_frames = self.v2_skipped_frames = 0
+            self.v2_latencies.clear()
+            with self.preview_lock:
+                self.preview = self.preview_at = None
+            self.threads = [thread for thread in self.threads if thread.is_alive()]
+            self._thread(self._play_demo, "demo-video")
+            return True
+
+    def _play_demo(self) -> None:
+        capture = cv2.VideoCapture()
+        state = "finished"
+        try:
+            if not capture.open(str(self.demo_video), cv2.CAP_FFMPEG):
+                raise ValueError("Không mở được video MP4")
+            revision, settings = self.config.snapshot()
+            if self.pose_detector is None:
+                if not self._load_pose(revision, settings["model"], self.camera["id"], v2_settings(self.camera)):
+                    return
+            first, last, sequence, decoded = None, None, 0, 0
+            while not self.stop.is_set():
+                ok, image = capture.read()
+                if not ok:
+                    break
+                decoded += 1
+                pts = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                if not np.isfinite(pts) or pts < 0 or (last is not None and pts < last):
+                    raise ValueError("Video có mốc thời gian không hợp lệ")
+                if pts == last:
+                    continue
+                last = pts
+                if first is None:
+                    first, start = pts, time.monotonic()
+                deadline = start + (pts - first)
+                if self.stop.wait(max(0., deadline - time.monotonic())):
+                    return
+                sequence += 1
+                frame = FramePacket(self.camera["id"], sequence, datetime.now(timezone.utc), deadline, image)
+                poses = self._process_v2(frame)
+                if self.v2_error:
+                    raise ValueError("Không phân tích được tư thế trong video")
+                rows = self.v2_rows if self.v2_last_sample == deadline else ()
+                if poses is not None or sequence == 1:
+                    self._set_preview(image, frame.captured_at, poses or (), rows)
+            if sequence == 0:
+                raise ValueError("Video không có khung hình đọc được")
+            if decoded > 1 and sequence == 1:
+                raise ValueError("Video không có mốc thời gian tăng dần")
+        except Exception as exc:
+            self.camera_error = str(exc) if isinstance(exc, ValueError) else "Không phát được video demo"
+            state = "error"
+            LOG.warning("Demo: %s", type(exc).__name__)
+        finally:
+            capture.release()
+            with self.control_lock:
+                self.clips.reset(partial=False)
+                self.demo_state = state
 
     def _process(self) -> None:
         last_seq = -1
@@ -194,6 +273,17 @@ class CameraGuard:
             self.v2_last_sample = None
             self.clips.reset()
 
+    def _load_pose(self, revision, model, camera_id, config) -> bool:
+        self.v2_attempted_revision = revision
+        detector = PoseWorker(self.root / model.get("pose", "models/weights/rtmo-s.onnx"))
+        with self.control_lock:
+            if revision != self.config.revision or self.stop.is_set():
+                detector.close()
+                return False
+            self.pose_detector = detector
+            self.v2_pipeline = V2Pipeline(camera_id, config)
+            return True
+
     def _process_v2(self, frame) -> list[PersonPose] | None:
         revision, settings = self.config.snapshot()
         camera = settings["cameras"][0]
@@ -206,15 +296,8 @@ class CameraGuard:
             self._reset_v2("paused_or_outside_schedule")
             return
         try:
-            if self.v2_attempted_revision != revision:
-                self.v2_attempted_revision = revision
-                detector = PoseWorker(self.root / settings["model"].get("pose", "models/weights/rtmo-s.onnx"))
-                with self.control_lock:
-                    if revision != self.config.revision or self.stop.is_set():
-                        detector.close()
-                        return
-                    self.pose_detector = detector
-                    self.v2_pipeline = V2Pipeline(camera["id"], config)
+            if self.v2_attempted_revision != revision and not self._load_pose(revision, settings["model"], camera["id"], config):
+                return
             detector = self.pose_detector
             if detector is None or self.v2_pipeline is None:
                 return
@@ -245,13 +328,15 @@ class CameraGuard:
                         if not config[key]:
                             continue
                         event_id = uuid.uuid4().hex
-                        self.delivery.track_confirmation(event_id, time.monotonic())
+                        if not self.demo_video:
+                            self.delivery.track_confirmation(event_id, time.monotonic())
                         photo = render_photo(frame.image, [Detection(*row["bbox"], 1.)],
                                              poses=[pose for pose in poses if pose.bbox == tuple(row["bbox"])], tracks=[row])
                         path = save_photo(self.data_dir / "snapshots", camera["id"], frame.captured_at.date().isoformat(), event_id, photo)
                         self.store.create_event(event_id, camera["id"], frame.captured_at.isoformat(), str(path), kind,
                                                 track_ref=row["track_ref"], rule_version=self.v2_pipeline.rules.version,
-                                                model_version="rtmo-s:" + detector.path_hash, clip_pending=True)
+                                                model_version="rtmo-s:" + detector.path_hash, clip_pending=True,
+                                                notify=self.demo_video is None)
                         if not self.clips.request(event_id, frame.received_mono):
                             self.store.set_clip(event_id, "failed")
                 self.v2_latencies.append((time.monotonic() - frame.received_mono) * 1000)
@@ -392,7 +477,7 @@ class CameraGuard:
         camera = settings["cameras"][0]
         enabled = self.store.state("manual_enabled", "1") == "1"
         in_schedule = schedule_active(datetime.now(timezone.utc), camera.get("schedule", []))
-        last_frame = self.reader.last_frame if self.reader else None
+        last_frame = self.reader.last_frame if self.reader else self.preview_at if self.demo_video else None
         fresh = bool(last_frame and (datetime.now(timezone.utc) - last_frame).total_seconds() <= 2)
         state = "paused" if not enabled else "outside_schedule" if not in_schedule else "camera_offline" if not fresh else "model_error" if not self.detector or self.detector_error else "monitoring"
         inference_fresh = bool(self.last_inference and (datetime.now(timezone.utc) - self.last_inference).total_seconds() <= 2)
@@ -409,4 +494,8 @@ class CameraGuard:
               "quality": "UNKNOWN" if not v2_fresh else "VALID" if any(r.get("quality") == "VALID" and r["state"] != "UNKNOWN" for r in self.v2_rows) else "UNKNOWN",
               "source_freshness": "waived" if v2_settings(camera)["source_freshness_waived"] else "unverified",
               "tracks": self.v2_rows if v2_fresh else []}
-        return {"camera_id": camera["id"], "camera_name": camera["name"], "state": state, "manual_enabled": enabled, "in_schedule": in_schedule, "camera_connected": fresh, "camera_error": self.reader.error if self.reader and self.reader.error else self.camera_error, "last_frame_at": last_frame.isoformat() if last_frame else None, "preview_at": self.preview_at.isoformat() if self.preview_at else None, "last_inference_at": self.last_inference.isoformat() if self.last_inference else None, "backend": self.detector.backend if self.detector else "unavailable", "fps": round(self.fps, 1) if inference_fresh else 0.0, "model_error": self.detector_error, "telegram_configured": self.telegram.configured, "telegram_error": self.delivery.error, "v2": v2}
+        result = {"camera_id": camera["id"], "camera_name": camera["name"], "state": state, "manual_enabled": enabled, "in_schedule": in_schedule, "camera_connected": fresh, "camera_error": self.reader.error if self.reader and self.reader.error else self.camera_error, "last_frame_at": last_frame.isoformat() if last_frame else None, "preview_at": self.preview_at.isoformat() if self.preview_at else None, "last_inference_at": self.last_inference.isoformat() if self.last_inference else None, "backend": self.detector.backend if self.detector else "unavailable", "fps": round(self.fps, 1) if inference_fresh else 0.0, "model_error": self.detector_error, "telegram_configured": self.telegram.configured, "telegram_error": self.delivery.error, "v2": v2}
+        if self.demo_video:
+            result["demo_state"] = self.demo_state
+            result["state"] = "monitoring" if self.demo_state == "playing" else self.demo_state
+        return result

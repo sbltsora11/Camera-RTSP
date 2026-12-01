@@ -17,6 +17,18 @@ Kết quả kiểm tra nền tảng và những phép đo còn thiếu nằm ở
 
 V2 đã có **baseline thử nghiệm tích hợp**: RTMO-s/ByteTrack, kiểm tra pose, lịch sử theo người, nghi té ngã, bất động sau ngã, clip H.264 và phản hồi báo đúng/báo nhầm. Cấu hình cũ giữ V1 và mặc định tắt V2; bật từng công tắc trong Cài đặt. Ngồi yên/ngủ/nằm nghỉ không tự tạo cảnh báo bất động. Người dùng cho phép bỏ qua đo độ trễ nguồn để tiếp tục phát triển; đây không phải kết quả đo PASS. Xem [hồ sơ triển khai V2 và giới hạn](docs/v2-implementation.md), [hồ sơ M1](docs/v2-m1.md), [tiến độ](planv2.md) và [vận hành](docs/operations.md). Chưa nghiệm thu V2 dùng thực tế.
 
+## Demo video MP4
+
+Từ thư mục dự án, chạy với đường dẫn đến một file MP4 trên máy:
+
+```powershell
+.venv\Scripts\python -m camera_guard --config config/config.yaml --demo-video "C:\videos\demo.mp4"
+```
+
+Mở http://127.0.0.1:8001, đăng nhập bằng mật khẩu quản trị và bấm **Phát video**. Dashboard hiển thị khung xương và sự kiện do V2 tạo trong lúc phát. Khi video kết thúc, bấm **Phát lại** để chạy từ đầu. Đổi file bằng cách khởi động lại tiến trình demo với đường dẫn mới.
+
+Demo dùng toàn khung hình và model pose trong cấu hình. Ảnh, clip và lịch sử demo nằm dưới `data/demo/` theo mặc định. Phiên demo chỉ chạy trên máy này, không kết nối camera và không gửi Telegram.
+
 ## Truy cập LAN
 
 Chỉ sau khi đã đặt mật khẩu, đổi `web.host` thành địa chỉ LAN hoặc `0.0.0.0`, tạo quy tắc Windows Firewall cho mạng Private và truy cập từ điện thoại cùng mạng. Không mở port trên router. Khi dùng HTTPS qua reverse proxy, đặt `web.secure_cookie: true`.

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 import json
+import time
 
 import cv2
 import numpy as np
@@ -43,6 +44,74 @@ def test_dashboard_contains_every_javascript_control_and_accessible_v2_labels():
     assert set(re.findall(r"\$\('([^']+)'\)", javascript)).issubset(ids)
     assert "Ngồi yên, ngủ và nằm nghỉ không tự tạo cảnh báo" in html
     assert 'id="setting-source-waiver" type="checkbox"' in html
+
+
+def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RTSP_URL", "rtsp://unused")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "unused")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "unused")
+    monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash("demo-test-password"))
+    config = config_file(tmp_path)
+    original_config = config.read_bytes()
+    video = tmp_path / "demo.mp4"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 5, (100, 100))
+    assert writer.isOpened()
+    try:
+        for _ in range(3):
+            writer.write(np.full((100, 100, 3), 25, np.uint8))
+    finally:
+        writer.release()
+
+    def update(_, frame, poses, roi):
+        assert roi == []
+        return [{"track_ref": "demo-track", "bbox": [1, 1, 80, 90], "state": "CONFIRMED",
+                 "events": ["suspected_fall"] if frame.sequence == 1 else []}]
+
+    monkeypatch.setattr("camera_guard.app.V2Pipeline.update", update)
+    monkeypatch.setattr("camera_guard.app.PoseWorker", lambda _: SimpleNamespace(
+        estimate=lambda *_: [], path_hash="demo-hash", backend="test", close=lambda: None))
+    app = create_app(config, demo_video=video)
+    endpoint = "/api/v1/demo/play"
+    with TestClient(app) as client:
+        guard = app.state.guard
+        assert guard.reader is None and not guard.telegram.configured
+        assert client.post(endpoint).status_code == 401
+        csrf = client.post("/api/v1/auth/login", json={"password": "demo-test-password"}).json()["csrf"]
+        assert client.cookies.get("guard_demo_session") and not client.cookies.get("guard_session")
+        assert 'id="demo-play"' in client.get("/").text
+        assert client.post(endpoint).status_code == 403
+        headers = {"X-CSRF-Token": csrf}
+        assert client.post("/api/v1/notifications/telegram/test", headers=headers).status_code == 403
+
+        for count in (1, 2):
+            assert client.post(endpoint, headers=headers).status_code == 200
+            assert client.post(endpoint, headers=headers).status_code == 409
+            deadline = time.monotonic() + 4
+            while guard.status()["demo_state"] == "playing" and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert guard.status()["demo_state"] == "finished"
+            assert client.get("/api/v1/cameras/c6n/preview.jpg").headers["content-type"] == "image/jpeg"
+            items = client.get("/api/v1/events?status=demo").json()["items"]
+            assert len(items) == count
+            assert all(item["kind"] == "suspected_fall" for item in items)
+            assert guard.store.next_outbox() is None
+            clip_url = f"/api/v1/events/{items[0]['id']}/clip"
+            deadline = time.monotonic() + 5
+            clip = client.get(clip_url)
+            while clip.status_code == 409 and time.monotonic() < deadline:
+                time.sleep(.05)
+                clip = client.get(clip_url)
+            assert clip.status_code == 200 and clip.headers["content-type"] == "video/mp4"
+
+        video.write_bytes(b"invalid mp4")
+        assert client.post(endpoint, headers=headers).status_code == 200
+        deadline = time.monotonic() + 4
+        while guard.status()["demo_state"] == "playing" and time.monotonic() < deadline:
+            time.sleep(.02)
+        assert guard.status()["demo_state"] == "error"
+    assert config.read_bytes() == original_config
+    assert not (tmp_path / "data/events.sqlite3").exists()
 
 
 def test_v2_photo_event_is_queued_before_clip_and_pose_failure_preserves_v1(tmp_path, monkeypatch):

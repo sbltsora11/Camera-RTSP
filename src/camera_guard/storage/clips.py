@@ -47,7 +47,7 @@ class ClipRecorder:
             while self.ring and (sample_time - self.ring[0][0] > self.pre_seconds or len(self.ring) > 30 or sum(len(x[1]) for x in self.ring) > 8 * 1024**2):
                 self.ring.popleft()
             for job in self.jobs.values():
-                if sample_time > job["end"]:
+                if job["deadline"] == 0 or sample_time > job["end"]:
                     continue
                 if len(job["frames"]) < 250 and sum(len(x[1]) for x in job["frames"]) + len(item[1]) <= 32 * 1024**2:
                     job["frames"].append(item)
@@ -63,11 +63,11 @@ class ClipRecorder:
                                    "deadline": time.monotonic() + self.post_seconds + .5}
             return True
 
-    def reset(self):
+    def reset(self, *, partial: bool = True):
         with self.lock:
             self.ring.clear()
             for job in self.jobs.values():
-                job["partial"] = True
+                job["partial"] = job["partial"] or partial
                 job["deadline"] = 0
         self.last_time = -float("inf")
 

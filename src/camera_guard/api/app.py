@@ -38,10 +38,14 @@ class FeedbackBody(BaseModel):
     verdict: str
 
 
-def create_app(config_path: Path) -> FastAPI:
+def create_app(config_path: Path, *, demo_video: Path | None = None) -> FastAPI:
+    demo = demo_video is not None
+    session_cookie = "guard_demo_session" if demo else "guard_session"
+    csrf_cookie = "guard_demo_csrf" if demo else "guard_csrf"
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        guard = CameraGuard(config_path)
+        guard = CameraGuard(config_path, demo_video=demo_video)
         app.state.guard = guard
         try:
             guard.start()
@@ -50,6 +54,7 @@ def create_app(config_path: Path) -> FastAPI:
             guard.shutdown()
 
     app = FastAPI(title="Camera Guard", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.session_cookie = session_cookie
     app.mount("/static", StaticFiles(directory=str(WEB_ROOT / "static")), name="static")
 
     @app.middleware("http")
@@ -69,7 +74,7 @@ def create_app(config_path: Path) -> FastAPI:
             page = "dashboard.html"
         except HTTPException:
             page = "login.html"
-        return templates.TemplateResponse(request, page, {})
+        return templates.TemplateResponse(request, page, {"demo": demo})
 
     @app.post("/api/v1/auth/login")
     def login(request: Request, body: LoginBody):
@@ -80,9 +85,9 @@ def create_app(config_path: Path) -> FastAPI:
         token, csrf = create_session(request)
         response = JSONResponse({"ok": True, "csrf": csrf})
         _, settings = request.app.state.guard.config.snapshot()
-        secure_cookie = bool(settings["web"].get("secure_cookie", False)) or request.url.scheme == "https"
-        response.set_cookie("guard_session", token, httponly=True, samesite="strict", secure=secure_cookie, max_age=604800)
-        response.set_cookie("guard_csrf", csrf, httponly=False, samesite="strict", secure=secure_cookie, max_age=604800)
+        secure_cookie = request.url.scheme == "https" or (not demo and bool(settings["web"].get("secure_cookie", False)))
+        response.set_cookie(session_cookie, token, httponly=True, samesite="strict", secure=secure_cookie, max_age=604800)
+        response.set_cookie(csrf_cookie, csrf, httponly=False, samesite="strict", secure=secure_cookie, max_age=604800)
         return response
 
     @app.post("/api/v1/auth/logout")
@@ -90,14 +95,22 @@ def create_app(config_path: Path) -> FastAPI:
         session(request, csrf=True)
         delete_session(request)
         response = JSONResponse({"ok": True})
-        response.delete_cookie("guard_session")
-        response.delete_cookie("guard_csrf")
+        response.delete_cookie(session_cookie)
+        response.delete_cookie(csrf_cookie)
         return response
 
     @app.get("/api/v1/status")
     def status(request: Request):
         session(request)
         return request.app.state.guard.status()
+
+    if demo:
+        @app.post("/api/v1/demo/play")
+        def play_demo(request: Request):
+            session(request, csrf=True)
+            if not request.app.state.guard.play_demo():
+                raise HTTPException(409, "Video đang phát hoặc ứng dụng đang dừng")
+            return {"ok": True}
 
     @app.get("/api/v1/cameras/{camera_id}/preview.jpg")
     def preview(request: Request, camera_id: str):
@@ -115,6 +128,8 @@ def create_app(config_path: Path) -> FastAPI:
     @app.put("/api/v1/cameras/{camera_id}/monitoring")
     def monitoring(request: Request, camera_id: str, body: MonitoringBody):
         session(request, csrf=True)
+        if demo:
+            raise HTTPException(403, "Không đổi trạng thái giám sát trong phiên demo")
         guard = request.app.state.guard
         if camera_id != guard.camera["id"]:
             raise HTTPException(404)
@@ -188,6 +203,8 @@ def create_app(config_path: Path) -> FastAPI:
     @app.put("/api/v1/settings")
     def update_settings(request: Request, body: SettingsBody):
         session(request, csrf=True)
+        if demo:
+            raise HTTPException(403, "Không sửa cấu hình camera trong phiên demo")
         try:
             revision = request.app.state.guard.update_settings(body.revision, body.camera)
         except ConfigError as exc:
@@ -197,6 +214,8 @@ def create_app(config_path: Path) -> FastAPI:
     @app.post("/api/v1/notifications/telegram/test")
     def test_telegram(request: Request):
         session(request, csrf=True)
+        if demo:
+            raise HTTPException(403, "Telegram đã tắt trong phiên demo")
         try:
             request.app.state.guard.test_telegram()
         except TelegramError as exc:

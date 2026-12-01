@@ -75,7 +75,7 @@ class Store:
 
     def create_event(self, event_id: str, camera_id: str, captured_at: str, photo_path: str | None = None, kind: str = "person_present", *,
                      track_ref: str | None = None, rule_version: str | None = None, model_version: str | None = None,
-                     clip_pending: bool = False) -> None:
+                     clip_pending: bool = False, notify: bool = True) -> None:
         if kind not in {"person_present", "camera_offline", "suspected_fall", "suspected_inactivity"}:
             raise ValueError("Unknown event kind")
         with self.lock:
@@ -86,7 +86,7 @@ class Store:
                 for row in pending:
                     self.db.execute("UPDATE events SET send_status='expired',last_error='Hàng đợi đầy' WHERE id=?", (row[0],))
                 now = datetime.now(timezone.utc).isoformat()
-                self.db.execute("INSERT INTO events(id,camera_id,kind,captured_at,photo_path,send_status,next_attempt_at,created_at) VALUES(?,?,?,?,?,?,?,?)", (event_id, camera_id, kind, captured_at, photo_path, "pending", now, now))
+                self.db.execute("INSERT INTO events(id,camera_id,kind,captured_at,photo_path,send_status,next_attempt_at,created_at) VALUES(?,?,?,?,?,?,?,?)", (event_id, camera_id, kind, captured_at, photo_path, "pending" if notify else "demo", now, now))
                 self.db.execute("UPDATE events SET track_ref=?,rule_version=?,model_version=?,clip_status=? WHERE id=?",
                                 (track_ref, rule_version, model_version, "pending" if clip_pending else "none", event_id))
                 if kind in {"camera_offline", "person_present"}:

@@ -1,4 +1,5 @@
 const $ = id => document.getElementById(id);
+const demo = document.body.dataset.demo === 'true';
 const labels = {
   monitoring: 'Đang giám sát', paused: 'Tạm dừng',
   outside_schedule: 'Ngoài lịch', camera_offline: 'Mất camera',
@@ -22,7 +23,8 @@ let eventsBusy = false;
 let recentBusy = false;
 
 function csrf() {
-  return document.cookie.split('; ').find(value => value.startsWith('guard_csrf='))?.split('=')[1] || '';
+  const name = demo ? 'guard_demo_csrf=' : 'guard_csrf=';
+  return document.cookie.split('; ').find(value => value.startsWith(name))?.split('=')[1] || '';
 }
 
 function localTime(value) {
@@ -77,7 +79,7 @@ function renderStatus(status) {
   $('fps').textContent = String(status.fps);
   const v2 = status.v2 || {};
   $('v2-status').textContent = !v2.enabled ? 'Đang tắt' : v2.error ||
-    `${v2.quality === 'VALID' ? 'Đang phân tích' : 'Không đủ dữ liệu'} · ${v2.backend}${v2.source_freshness === 'waived' ? ' · Chưa đo trễ nguồn' : ''}`;
+    `${v2.quality === 'VALID' ? 'Đang phân tích' : 'Không đủ dữ liệu'} · ${v2.backend}${!demo && v2.source_freshness === 'waived' ? ' · Chưa đo trễ nguồn' : ''}`;
   $('v2-fps').textContent = String(v2.fps || 0);
   $('v2-skipped').textContent = String(v2.skipped_frames || 0);
   const fallStatus = $('fall-status');
@@ -104,6 +106,24 @@ function renderStatus(status) {
   const fresh = status.preview_at && Date.now() - new Date(status.preview_at).getTime() <= 2000;
   $('preview-badge').textContent = fresh ? 'Mới cập nhật' : 'Ảnh cũ / mất cập nhật';
   $('preview-badge').className = 'status ' + (fresh ? 'good' : 'warn');
+  if (demo) {
+    const state = status.demo_state;
+    const playback = { ready: 'Sẵn sàng phát', playing: 'Đang phát', finished: 'Đã hết video', error: 'Lỗi phát video' };
+    badge.textContent = playback[state];
+    badge.className = 'status ' + ({ playing: 'good', error: 'bad' }[state] || 'neutral');
+    $('demo-play').disabled = state === 'playing';
+    $('demo-play').textContent = state === 'finished' || state === 'error' ? 'Phát lại' : 'Phát video';
+    $('demo-message').textContent = status.camera_error || (state === 'playing' && !status.preview_at ? 'Đang chuẩn bị video…' : '');
+    $('camera-status').textContent = playback[state];
+    $('telegram-status').textContent = 'Tắt trong phiên demo';
+    $('preview-time').textContent = status.preview_at ? 'Cập nhật lúc ' + localTime(status.preview_at) : 'Chưa có khung hình';
+    $('preview-badge').textContent = playback[state];
+    $('preview-badge').className = badge.className;
+    if (state !== 'playing') {
+      fallStatus.textContent = state === 'finished' ? 'Đã phân tích xong video' : 'Đang chờ video';
+      fallStatus.className = 'status neutral';
+    }
+  }
 }
 
 async function loadStatus() {
@@ -114,6 +134,7 @@ async function loadStatus() {
     $('main-status').textContent = 'Web mất kết nối';
     $('main-status').className = 'status bad';
     $('monitor-button').disabled = true;
+    if (demo) $('demo-play').disabled = true;
   } finally { statusBusy = false; }
 }
 
@@ -123,7 +144,13 @@ async function loadPreview() {
   try {
     const response = await fetch(`/api/v1/cameras/${encodeURIComponent(cameraId)}/preview.jpg`, { cache: 'no-store' });
     if (response.status === 401) { location.href = '/'; return; }
-    if (!response.ok) return;
+    if (!response.ok) {
+      if (demo && response.status === 503) {
+        $('preview').hidden = true;
+        $('preview-empty').hidden = false;
+      }
+      return;
+    }
     const url = URL.createObjectURL(await response.blob());
     const image = $('preview');
     const old = image.dataset.url;
@@ -534,10 +561,21 @@ $('test-telegram').onclick = async () => {
   finally { button.disabled = false; }
 };
 
+if (demo) $('demo-play').onclick = async () => {
+  $('demo-play').disabled = true;
+  $('demo-message').textContent = 'Đang chuẩn bị video…';
+  try {
+    await api('/api/v1/demo/play', { method: 'POST' });
+    await loadStatus();
+  } catch (error) {
+    $('demo-message').textContent = error.message;
+  }
+};
+
 loadStatus();
 loadPreview();
 loadRecent();
-setInterval(loadStatus, 3000);
-setInterval(loadPreview, 1000);
+setInterval(loadStatus, demo ? 750 : 3000);
+setInterval(loadPreview, demo ? 250 : 1000);
 setInterval(loadEvents, 10000);
-setInterval(loadRecent, 10000);
+setInterval(loadRecent, demo ? 1000 : 10000);
