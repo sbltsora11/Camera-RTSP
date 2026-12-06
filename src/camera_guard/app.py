@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from collections import deque
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from dataclasses import replace
 from pathlib import Path
@@ -65,13 +66,6 @@ class CameraGuard:
         self.data_dir = (self.root / settings["storage"]["directory"]).resolve()
         if self.demo:
             self.data_dir /= "demo"
-            uploaded = self.data_dir / "upload.mp4"
-            if demo_video is None and uploaded.is_file():
-                demo_video = uploaded
-        self.demo_video = demo_video
-        self.demo_state = "ready" if demo_video else "empty"
-        self.store = Store(self.data_dir / "events.sqlite3")
-        self.store.bind_sessions_to_password(os.getenv("WEB_ADMIN_PASSWORD_HASH", ""))
         self.instance_lock = InstanceLock(self.data_dir / ".instance.lock")
         self.stop = threading.Event()
         self.control_lock = threading.RLock()
@@ -84,9 +78,7 @@ class CameraGuard:
         self.camera_error: str | None = None
         self.reader: CameraReader | None = None
         self.threads: list[threading.Thread] = []
-        self.presence = Presence(int(self.camera["confirm_frames"]), float(self.camera["absence_seconds"]), active=self.store.state("presence_active", "0") == "1")
         self.telegram = Telegram("", "") if self.demo else Telegram(os.getenv("TELEGRAM_BOT_TOKEN", ""), os.getenv("TELEGRAM_CHAT_ID", ""))
-        self.delivery = DeliveryWorker(self.store, self.telegram, self.stop, self.control_lock, lambda: self.camera["name"])
         self.last_inference: datetime | None = None
         self.fps = 0.0
         self._last_inference_mono = 0.0
@@ -105,10 +97,26 @@ class CameraGuard:
         self.v2_skipped_frames = 0
         self.v2_last_sequence = None
         self.v2_latencies = deque(maxlen=300)
-        self.clips = ClipRecorder(self.data_dir / "clips", self.store)
+        with ExitStack() as cleanup:
+            if self.demo:
+                self.instance_lock.acquire()
+                cleanup.callback(self.instance_lock.release)
+                uploaded = self.data_dir / "upload.mp4"
+                if demo_video is None and uploaded.is_file():
+                    demo_video = uploaded
+            self.demo_video = demo_video
+            self.demo_state = "ready" if demo_video else "empty"
+            self.store = Store(self.data_dir / "events.sqlite3")
+            cleanup.callback(self.store.close)
+            self.store.bind_sessions_to_password(os.getenv("WEB_ADMIN_PASSWORD_HASH", ""))
+            self.presence = Presence(int(self.camera["confirm_frames"]), float(self.camera["absence_seconds"]), active=self.store.state("presence_active", "0") == "1")
+            self.delivery = DeliveryWorker(self.store, self.telegram, self.stop, self.control_lock, lambda: self.camera["name"])
+            self.clips = ClipRecorder(self.data_dir / "clips", self.store)
+            cleanup.pop_all()
 
     def start(self) -> None:
-        self.instance_lock.acquire()
+        if not self.demo:
+            self.instance_lock.acquire()
         self.store.recover_clips()
         self.clips.start()
         if self.demo:

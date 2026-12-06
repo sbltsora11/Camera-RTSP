@@ -1,5 +1,6 @@
 from pathlib import Path
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 from fastapi.testclient import TestClient
@@ -44,3 +45,58 @@ def test_auth_settings_and_pause(tmp_path: Path, monkeypatch):
         assert response.status_code == 409
         assert client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": csrf}).status_code == 200
         assert client.get("/api/v1/status").status_code == 401
+
+
+def test_integrated_demo_access_and_lock_recovery(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash("long-test-password"))
+    config = tmp_path / "config.yaml"
+    config.write_bytes((Path(__file__).parents[1] / "config/config.example.yaml").read_bytes())
+    app = create_app(config)
+    password = {"password": "long-test-password"}
+    paths = ["/demo", "/demo/", "/demo/api/v1/status", "/demo/api/v1/events/id/photo", "/demo/api/v1/events/id/clip"]
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as local:
+        assert all(local.get(path, follow_redirects=True).status_code == 401 for path in paths)
+        assert local.post("/demo/api/v1/play").status_code == 401
+        assert not (tmp_path / "data/demo").exists()
+        csrf = local.post("/api/v1/auth/login", json=password).json()["csrf"]
+        assert 'href="/demo"' in local.get("/").text
+        assert local.get("/api/v1/status").status_code == 200
+        for host in ("camera.lan", "localhost@127.0.0.1", "127.0.0.1.example.com"):
+            assert local.get("/demo", headers={"Host": host, "X-Forwarded-Host": "localhost"}).status_code == 403
+        assert local.get("/demo", headers={"Host": "camera.lan"}).status_code == 403
+        assert local.get("/demo", headers={"Forwarded": "for=192.0.2.10;host=localhost"}).status_code == 403
+        assert 'href="/demo"' not in local.get("/", headers={"Host": "camera.lan"}).text
+        lan = TestClient(app, base_url="http://localhost", client=("192.168.1.20", 12345),
+                         headers={"X-Forwarded-For": "127.0.0.1", "X-Forwarded-Host": "localhost"})
+        try:
+            lan.post("/api/v1/auth/login", json=password).raise_for_status()
+            assert 'href="/demo"' not in lan.get("/").text
+            assert lan.get("/api/v1/status").status_code == 200
+            assert all(lan.get(path).status_code == 403 for path in paths)
+            assert lan.put("/demo/api/v1/video", headers={"X-CSRF-Token": csrf}).status_code == 403
+        finally:
+            lan.close()
+
+        assert local.post("/demo/api/v1/play").status_code == 403
+        assert local.put("/demo/api/v1/video").status_code == 403
+        assert app.state.demo_guard is None
+        with TestClient(create_app(config, demo=True)):
+            failed = local.get("/demo")
+            assert failed.status_code == 503
+            assert "Phiên demo độc lập" in failed.text and "Thử lại" in failed.text
+            assert local.get("/demo/api/v1/status").status_code == 503
+            assert local.get("/api/v1/status").status_code == 200
+            assert app.state.demo_guard is None
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            statuses = list(pool.map(lambda _: local.get("/demo").status_code, range(4)))
+        assert statuses == [200] * 4
+        assert app.state.demo_guard is not None
+        assert local.get("/demo", headers={"Host": "[::1]:8000"}).status_code == 200
+        assert local.get("/demo/api/v1/status").json()["demo_state"] == "empty"
+        local.post("/api/v1/auth/logout", headers={"X-CSRF-Token": csrf}).raise_for_status()
+        assert local.get("/demo/api/v1/status").status_code == 401
+        assert local.get("/api/v1/status").status_code == 401
+    assert app.state.demo_guard.stop.is_set()
+    assert app.state.demo_guard.instance_lock.file is None

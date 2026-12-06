@@ -87,6 +87,14 @@ Trên Windows, entrypoint `python -m camera_guard` dùng SelectorEventLoop cho w
 
 HTTP protocol nhận diện riêng TLS ClientHello gửi nhầm cổng, kể cả bị chia thành nhiều gói TCP. Lần đầu ghi cảnh báo rõ `HTTPS/TLS received on HTTP port` kèm địa chỉ client; các probe HTTPS lặp vẫn bị từ chối 400 nhưng không in dồn cảnh báo. Request HTTP sai kiểu khác vẫn giữ cảnh báo của Uvicorn. Không ghi nội dung request. Log web đi cùng `data/logs/camera-guard.log`, không dùng mã màu ANSI trong cửa sổ start.bat. Thay đổi này không bật HTTPS; nếu trình duyệt tự nâng cấp địa chỉ, cần truy cập HTTP hoặc cấu hình reverse proxy TLS.
 
+### Reverse proxy và Thử video
+
+Chỉ chuyển tiếp các đường dẫn phục vụ giám sát `/` (khớp chính xác), `/static/` và `/api/v1/`. Từ chối các đường dẫn còn lại, bao gồm `/demo` và toàn bộ `/demo/`, sau khi chuẩn hóa URL. Giữ hostname công khai khi chuyển tiếp và đặt `web.secure_cookie: true` nếu proxy phục vụ HTTPS. Để mở **Thử video**, dùng trình duyệt trên máy chủ và truy cập trực tiếp qua `http://127.0.0.1:8000` hoặc điểm cuối HTTPS trực tiếp tương ứng khi cookie yêu cầu HTTPS.
+
+Khi nghiệm thu trên máy đích, ghi FPS V1 tại **Tổng quan → Chẩn đoán** trong cùng điều kiện trước và trong khi phát MP4. Nếu giám sát bật V2, ghi thêm FPS V2 và số frame bị bỏ qua. Ghi model, clip, thời lượng mẫu và tình trạng kết nối RTSP để so sánh hai đợt đo. Nếu thiếu camera, model hoặc clip phù hợp, ghi điều kiện còn thiếu.
+
+Ngày 2026-12-07, RTMO chạy bằng DirectML và xử lý 28 mẫu từ clip kiểm tra cục bộ. Nguồn RTSP trả `TimeoutExpired` trước và trong lúc phát MP4. Phép so sánh FPS cần chạy lại khi camera trả khung hình.
+
 ## Cảnh báo mất tín hiệu và vùng quét V1.1
 
 Web báo mất camera khi frame cũ hơn 2 giây. Sau 5 giây không có frame (kiểm tra mỗi giây), ứng dụng tạo một sự kiện `camera_offline` và gửi văn bản Telegram gồm tên/ID camera, thời gian và mã sự kiện. Áp dụng cả khi khởi động chưa có frame hoặc thiếu RTSP_URL, không phụ thuộc nút tạm dừng hay lịch cảnh báo người. Trạng thái đợt mất được lưu SQLite: restart khi vẫn mất camera không tạo thêm sự kiện; nhận frame mới rồi mất tiếp mới tạo đợt mới. Hàng đợi vẫn giới hạn 100 sự kiện và retry trong 15 phút; sự kiện hết hạn/lỗi vẫn hiện trong lịch sử. Telegram không có khóa chống trùng: nếu server nhận tin nhưng phản hồi bị mất, retry hoặc khôi phục lần gửi đang dở có thể gửi lại cùng mã sự kiện.

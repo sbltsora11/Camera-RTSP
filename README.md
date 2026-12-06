@@ -17,23 +17,25 @@ Kết quả kiểm tra nền tảng và những phép đo còn thiếu nằm ở
 
 V2 đã có **baseline thử nghiệm tích hợp**: RTMO-s/ByteTrack, kiểm tra pose, lịch sử theo người, nghi té ngã, bất động sau ngã, clip H.264 và phản hồi báo đúng/báo nhầm. Cấu hình cũ giữ V1 và mặc định tắt V2; bật từng công tắc trong Cài đặt. Ngồi yên/ngủ/nằm nghỉ không tự tạo cảnh báo bất động. Người dùng cho phép bỏ qua đo độ trễ nguồn để tiếp tục phát triển; đây không phải kết quả đo PASS. Xem [hồ sơ triển khai V2 và giới hạn](docs/v2-implementation.md), [hồ sơ M1](docs/v2-m1.md), [tiến độ](planv2.md) và [vận hành](docs/operations.md). Chưa nghiệm thu V2 dùng thực tế.
 
-## Demo video MP4
+## Thử video MP4
 
-Từ thư mục dự án, chạy:
+Trên máy chủ, mở web Camera Guard qua `http://127.0.0.1:8000`, đăng nhập một lần rồi chọn **Thử video** trên thanh điều hướng (`/demo`). Chọn file MP4 tối đa 100 MB, bấm **Tải video lên**, rồi bấm **Phát video**. Dashboard hiển thị khung xương trong lúc phát. Mở **Sự kiện** để xem nghi té ngã, nghi bất động sau ngã, ảnh và clip. Bấm **Phát lại** sau khi video kết thúc. Camera tiếp tục giám sát trong lúc thử video và khi quay về **Tổng quan**.
+
+Phiên thử dùng toàn khung hình và model pose trong cấu hình. Video tải lên gần nhất, ảnh, clip và lịch sử được giữ dưới `data/demo/` theo mặc định. Sự kiện thử chỉ lưu tại đó và Telegram tắt trong phiên thử.
+
+Có thể chạy dashboard độc lập tại `http://127.0.0.1:8001` bằng lệnh sau:
 
 ```powershell
 .venv\Scripts\python -m camera_guard --config config/config.yaml --demo
 ```
 
-Mở http://127.0.0.1:8001 và đăng nhập bằng mật khẩu quản trị. Chọn file MP4 tối đa 100 MB, bấm **Tải video lên**, rồi bấm **Phát video**. Dashboard hiển thị khung xương và sự kiện do V2 tạo trong lúc phát. Khi video kết thúc, bấm **Phát lại** hoặc tải clip khác ngay trên dashboard.
-
-Demo giữ một file tải lên gần nhất và mở lại file đó khi chạy `--demo`. Có thể mở với một clip có sẵn bằng `--demo-video "C:\videos\demo.mp4"`.
-
-Demo dùng toàn khung hình và model pose trong cấu hình. Ảnh, clip và lịch sử demo nằm dưới `data/demo/` theo mặc định. Phiên demo chỉ chạy trên máy này, không kết nối camera và không gửi Telegram.
+Đăng nhập riêng vào dashboard độc lập. Dùng `--demo-video "C:\videos\demo.mp4"` để chọn một MP4 có sẵn. Hai cách mở dùng chung thư mục demo. Nếu phiên độc lập đang chạy, dừng phiên đó rồi bấm **Thử lại** tại `/demo`. Nếu đã mở phiên thử tích hợp, dừng ứng dụng chính trước khi chạy phiên độc lập.
 
 ## Truy cập LAN
 
 Chỉ sau khi đã đặt mật khẩu, đổi `web.host` thành địa chỉ LAN hoặc `0.0.0.0`, tạo quy tắc Windows Firewall cho mạng Private và truy cập từ điện thoại cùng mạng. Không mở port trên router. Khi dùng HTTPS qua reverse proxy, đặt `web.secure_cookie: true`.
+
+Reverse proxy chỉ công bố các đường dẫn giám sát theo [hướng dẫn vận hành](docs/operations.md). Mục **Thử video** dành cho kết nối trực tiếp qua loopback trên máy chủ.
 
 ## Vận hành
 

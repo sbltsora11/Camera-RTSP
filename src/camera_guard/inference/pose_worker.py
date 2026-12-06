@@ -23,7 +23,7 @@ def _serve_pose(connection, model: Path):
                 return
             frame, confidence = request
             connection.send(("ok", detector.estimate(frame, confidence)))
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         pass
     except Exception as exc:
         connection.send(("error", type(exc).__name__))

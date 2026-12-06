@@ -1,5 +1,8 @@
 const $ = id => document.getElementById(id);
 const demo = document.body.dataset.demo === 'true';
+const integratedDemo = document.body.dataset.integratedDemo === 'true';
+const apiRoot = integratedDemo ? '/demo/api/v1' : '/api/v1';
+const playbackRoot = integratedDemo ? apiRoot : '/api/v1/demo';
 const labels = {
   monitoring: 'Đang giám sát', paused: 'Tạm dừng',
   outside_schedule: 'Ngoài lịch', camera_offline: 'Mất camera',
@@ -24,7 +27,7 @@ let recentBusy = false;
 let demoUploadBusy = false;
 
 function csrf() {
-  const name = demo ? 'guard_demo_csrf=' : 'guard_csrf=';
+  const name = demo && !integratedDemo ? 'guard_demo_csrf=' : 'guard_csrf=';
   return document.cookie.split('; ').find(value => value.startsWith(name))?.split('=')[1] || '';
 }
 
@@ -52,7 +55,7 @@ function showView(name) {
   for (const button of document.querySelectorAll('.nav[data-view]')) {
     button.classList.toggle('active', button.dataset.view === name);
   }
-  $('page-title').textContent = { overview: 'Tổng quan', events: 'Sự kiện', settings: 'Cài đặt' }[name];
+  $('page-title').textContent = { overview: integratedDemo ? 'Thử video' : 'Tổng quan', events: 'Sự kiện', settings: 'Cài đặt' }[name];
   if (name === 'events') loadEvents();
   if (name === 'settings') loadSettings();
   if (name === 'overview') { loadPreview(); loadRecent(); }
@@ -133,7 +136,7 @@ function renderStatus(status) {
 async function loadStatus() {
   if (document.hidden || statusBusy) return;
   statusBusy = true;
-  try { renderStatus(await api('/api/v1/status')); }
+  try { renderStatus(await api(`${apiRoot}/status`)); }
   catch {
     $('main-status').textContent = 'Web mất kết nối';
     $('main-status').className = 'status bad';
@@ -146,7 +149,7 @@ async function loadPreview() {
   if (document.hidden || currentView !== 'overview' || previewBusy) return;
   previewBusy = true;
   try {
-    const response = await fetch(`/api/v1/cameras/${encodeURIComponent(cameraId)}/preview.jpg`, { cache: 'no-store' });
+    const response = await fetch(`${apiRoot}/cameras/${encodeURIComponent(cameraId)}/preview.jpg`, { cache: 'no-store' });
     if (response.status === 401) { location.href = '/'; return; }
     if (!response.ok) {
       if (demo && response.status === 503) {
@@ -178,13 +181,13 @@ function eventQuery() {
 
 function openPhoto(item) {
   if (!item.has_photo) return;
-  $('event-photo').src = `/api/v1/events/${encodeURIComponent(item.id)}/photo`;
+  $('event-photo').src = `${apiRoot}/events/${encodeURIComponent(item.id)}/photo`;
   $('photo-meta').textContent = `${localTime(item.captured_at)} · ${item.id}`;
   $('photo-dialog').showModal();
 }
 
 function openClip(item) {
-  $('event-clip').src = `/api/v1/events/${encodeURIComponent(item.id)}/clip`;
+  $('event-clip').src = `${apiRoot}/events/${encodeURIComponent(item.id)}/clip`;
   $('clip-meta').textContent = `${localTime(item.captured_at)}${item.clip_partial ? ' · Clip thiếu đoạn' : ''}`;
   $('clip-dialog').showModal();
 }
@@ -204,7 +207,7 @@ function renderEvents(data) {
     row.className = 'event';
     const image = document.createElement(item.has_photo ? 'img' : 'span');
     if (item.has_photo) image.alt = 'Ảnh sự kiện';
-    if (item.has_photo) image.src = `/api/v1/events/${encodeURIComponent(item.id)}/photo`;
+    if (item.has_photo) image.src = `${apiRoot}/events/${encodeURIComponent(item.id)}/photo`;
     const info = document.createElement('div');
     const title = document.createElement('strong');
     title.textContent = `${eventLabels[item.kind] || item.kind} · ${localTime(item.captured_at)}`;
@@ -222,7 +225,7 @@ function renderEvents(data) {
       const clip = document.createElement(item.clip_status === 'ready' ? 'a' : 'span');
       clip.textContent = (clipLabels[item.clip_status] || item.clip_status) + (item.clip_partial ? ' (thiếu đoạn)' : '');
       if (item.clip_status === 'ready') {
-        clip.href = `/api/v1/events/${encodeURIComponent(item.id)}/clip?download=true`;
+        clip.href = `${apiRoot}/events/${encodeURIComponent(item.id)}/clip?download=true`;
         clip.className = 'clip-link';
         const watch = document.createElement('button');
         watch.textContent = 'Xem clip';
@@ -243,7 +246,7 @@ function renderEvents(data) {
           feedback.disabled = true;
           feedbackStatus.textContent = 'Đang lưu…';
           try {
-            await api(`/api/v1/events/${encodeURIComponent(item.id)}/feedback`, { method: 'PUT', body: JSON.stringify({ verdict }) });
+            await api(`${apiRoot}/events/${encodeURIComponent(item.id)}/feedback`, { method: 'PUT', body: JSON.stringify({ verdict }) });
             feedbackStatus.textContent = `Đã ghi: ${label}`;
           } catch (error) { feedbackStatus.textContent = error.message; }
           finally { feedback.disabled = false; }
@@ -263,7 +266,7 @@ function renderEvents(data) {
 async function loadEvents() {
   if (document.hidden || currentView !== 'events' || eventsBusy) return;
   eventsBusy = true;
-  try { renderEvents(await api('/api/v1/events?' + eventQuery())); }
+  try { renderEvents(await api(`${apiRoot}/events?` + eventQuery())); }
   catch (error) { $('event-list').textContent = error.message; }
   finally { eventsBusy = false; }
 }
@@ -272,7 +275,7 @@ async function loadRecent() {
   if (document.hidden || currentView !== 'overview' || recentBusy) return;
   recentBusy = true;
   try {
-    const data = await api('/api/v1/events?page=1');
+    const data = await api(`${apiRoot}/events?page=1`);
     const item = data.items[0];
     $('recent-event').textContent = item ? `${eventLabels[item.kind] || item.kind} · ${localTime(item.captured_at)} · ${item.send_status}` : 'Chưa có sự kiện.';
   } catch { $('recent-event').textContent = 'Không tải được sự kiện.'; }
@@ -281,7 +284,7 @@ async function loadRecent() {
 
 async function loadSettings() {
   try {
-    const data = await api('/api/v1/settings');
+    const data = await api(`${apiRoot}/settings`);
     revision = data.revision;
     const camera = data.camera;
     $('setting-name').value = camera.name;
@@ -309,7 +312,7 @@ async function loadSettings() {
 
 async function loadRoiImage() {
   try {
-    const response = await fetch(`/api/v1/cameras/${encodeURIComponent(cameraId)}/preview.jpg`, { cache: 'no-store' });
+    const response = await fetch(`${apiRoot}/cameras/${encodeURIComponent(cameraId)}/preview.jpg`, { cache: 'no-store' });
     if (!response.ok) return;
     const url = URL.createObjectURL(await response.blob());
     const image = $('roi-image');
@@ -429,7 +432,7 @@ $('monitor-button').onclick = async () => {
   const button = $('monitor-button');
   button.disabled = true;
   try {
-    renderStatus(await api(`/api/v1/cameras/${encodeURIComponent(cameraId)}/monitoring`, {
+    renderStatus(await api(`${apiRoot}/cameras/${encodeURIComponent(cameraId)}/monitoring`, {
       method: 'PUT', body: JSON.stringify({ enabled: !enabled })
     }));
   } catch (error) { alert(error.message); }
@@ -548,7 +551,7 @@ $('settings-form').onsubmit = async event => {
         inactivity_enabled: $('setting-inactivity').checked, source_freshness_waived: $('setting-source-waiver').checked,
         inactivity_seconds: Number($('setting-inactivity-seconds').value) }
     };
-    const data = await api('/api/v1/settings', { method: 'PUT', body: JSON.stringify({ revision, camera }) });
+    const data = await api(`${apiRoot}/settings`, { method: 'PUT', body: JSON.stringify({ revision, camera }) });
     revision = data.revision;
     roi = camera.roi;
     drawRoi();
@@ -560,7 +563,7 @@ $('test-telegram').onclick = async () => {
   const button = $('test-telegram');
   button.disabled = true;
   $('test-result').textContent = 'Đang gửi…';
-  try { $('test-result').textContent = (await api('/api/v1/notifications/telegram/test', { method: 'POST' })).message; }
+  try { $('test-result').textContent = (await api(`${apiRoot}/notifications/telegram/test`, { method: 'POST' })).message; }
   catch (error) { $('test-result').textContent = error.message; }
   finally { button.disabled = false; }
 };
@@ -581,7 +584,7 @@ if (demo) $('demo-upload').onsubmit = async event => {
   $('demo-play').disabled = $('demo-file').disabled = $('demo-upload-button').disabled = true;
   result.textContent = 'Đang tải video…';
   try {
-    await api('/api/v1/demo/video', { method: 'PUT', headers: { 'Content-Type': 'video/mp4' }, body: file });
+    await api(`${playbackRoot}/video`, { method: 'PUT', headers: { 'Content-Type': 'video/mp4' }, body: file });
     event.target.reset();
     result.textContent = `Đã tải ${file.name}. Bấm Phát video để phân tích.`;
     await loadPreview();
@@ -597,17 +600,19 @@ if (demo) $('demo-play').onclick = async () => {
   $('demo-play').disabled = true;
   $('demo-message').textContent = 'Đang chuẩn bị video…';
   try {
-    await api('/api/v1/demo/play', { method: 'POST' });
+    await api(`${playbackRoot}/play`, { method: 'POST' });
     await loadStatus();
   } catch (error) {
     $('demo-message').textContent = error.message;
   }
 };
 
-loadStatus();
-loadPreview();
-loadRecent();
-setInterval(loadStatus, demo ? 750 : 3000);
-setInterval(loadPreview, demo ? 250 : 1000);
-setInterval(loadEvents, 10000);
-setInterval(loadRecent, demo ? 1000 : 10000);
+if (!document.body.dataset.demoError) {
+  loadStatus();
+  loadPreview();
+  loadRecent();
+  setInterval(loadStatus, demo ? 750 : 3000);
+  setInterval(loadPreview, demo ? 250 : 1000);
+  setInterval(loadEvents, 10000);
+  setInterval(loadRecent, demo ? 1000 : 10000);
+}

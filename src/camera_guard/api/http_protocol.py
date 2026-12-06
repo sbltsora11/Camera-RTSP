@@ -6,6 +6,14 @@ class CameraHTTPProtocol(H11Protocol):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        app = self.app
+
+        async def with_socket_peer(scope, receive, send):
+            # Uvicorn's proxy middleware may rewrite the client in the ASGI scope.
+            scope["camera_guard.socket_peer"] = scope["client"]
+            await app(scope, receive, send)
+
+        self.app = with_socket_peer
         self._first_data = True
         self._prefix = b""
 

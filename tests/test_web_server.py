@@ -37,10 +37,12 @@ def test_fragmented_tls_probe_is_identified_without_logging_request_contents():
 def test_windows_web_loop_handles_invalid_http_and_connection_resets(caplog):
     async def app(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
-        await send({"type": "http.response.body", "body": b"ok"})
+        peer, client = scope["camera_guard.socket_peer"], scope["client"]
+        await send({"type": "http.response.body", "body": f"{peer[0]} {client[0]}".encode()})
 
     config = uvicorn.Config(app, host="127.0.0.1", port=0, loop=WEB_LOOP,
-                            lifespan="off", log_config=None, access_log=False, http=CameraHTTPProtocol)
+                            lifespan="off", log_config=None, access_log=False, http=CameraHTTPProtocol,
+                            proxy_headers=True, forwarded_allow_ips="127.0.0.1")
     factory = config.get_loop_factory()
     loop = factory()
     try:
@@ -60,7 +62,8 @@ def test_windows_web_loop_handles_invalid_http_and_connection_resets(caplog):
             time.sleep(.01)
         assert server.started
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=2, trust_env=False) as client:
-            assert client.get("/").text == "ok"
+            assert client.get("/").text == "127.0.0.1 127.0.0.1"
+            assert client.get("/", headers={"X-Forwarded-For": "192.0.2.10"}).text == "127.0.0.1 192.0.2.10"
             for _ in range(3):
                 with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
                     connection.sendall(b"\x16")

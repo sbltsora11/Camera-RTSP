@@ -5,6 +5,10 @@ from pathlib import Path
 from typing import BinaryIO
 
 
+class InstanceLockError(RuntimeError):
+    pass
+
+
 class InstanceLock:
     def __init__(self, path: Path):
         self.path = path
@@ -26,7 +30,7 @@ class InstanceLock:
                 fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             file.close()
-            raise RuntimeError("Camera Guard đã chạy với thư mục dữ liệu này") from exc
+            raise InstanceLockError("Camera Guard đã chạy với thư mục dữ liệu này") from exc
         self.file = file
 
     def release(self) -> None:
