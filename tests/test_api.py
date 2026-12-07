@@ -57,6 +57,68 @@ def test_delete_event_clip_preserves_event_and_photo(tmp_path, monkeypatch, pref
         assert client.get(f"{prefix}/events").json()["items"][0]["clip_status"] == "deleted"
 
 
+@pytest.mark.parametrize("prefix", ["/api/v1", "/demo/api/v1"])
+def test_delete_event_removes_history_and_owned_media(tmp_path, monkeypatch, prefix):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash("long-test-password"))
+    monkeypatch.setattr("camera_guard.app.DeliveryWorker.run", lambda _: None)
+    config = tmp_path / "config.yaml"
+    config.write_bytes((Path(__file__).parents[1] / "config/config.example.yaml").read_bytes())
+    app = create_app(config)
+    event_url = f"{prefix}/events/fall-event"
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
+        assert client.delete(event_url).status_code == 401
+        login = client.post("/api/v1/auth/login", json={"password": "long-test-password"})
+        headers = {"X-CSRF-Token": login.json()["csrf"]}
+        assert client.delete(event_url, headers=headers).status_code == 404
+        guard = app.state.demo_guard if prefix.startswith("/demo/") else app.state.guard
+        photo = guard.data_dir / "snapshots" / "fall-event.jpg"
+        clip = guard.data_dir / "clips" / "fall-event.mp4"
+        for path in (photo, clip):
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"test media")
+        now = datetime.now(timezone.utc).isoformat()
+        guard.store.create_event("fall-event", "c6n", now, photo_path=str(photo),
+                                 kind="suspected_fall", clip_pending=True, notify=False)
+        guard.store.create_event("offline-event", "c6n", now, kind="camera_offline")
+        assert client.delete(event_url).status_code == 403
+        assert client.delete(event_url, headers=headers | {"Origin": "https://other.example"}).status_code == 403
+        assert client.delete(event_url, headers=headers).status_code == 409
+        guard.store.set_clip("fall-event", "ready", str(clip))
+        guard.store.mark_send("fall-event", "sending")
+        assert client.delete(event_url, headers=headers).status_code == 409
+        guard.store.mark_send("fall-event", "sent")
+        assert photo.is_file() and clip.is_file()
+
+        unlink = Path.unlink
+
+        def locked_photo(path, *args, **kwargs):
+            if path == photo:
+                raise PermissionError("Photo in use")
+            return unlink(path, *args, **kwargs)
+
+        with monkeypatch.context() as locked:
+            locked.setattr(Path, "unlink", locked_photo)
+            assert client.delete(event_url, headers=headers).status_code == 500
+        assert not clip.exists()
+        assert client.get(event_url).json()["clip_status"] == "deleted"
+        assert photo.is_file()
+        assert client.delete(event_url, headers=headers).status_code == 204
+        assert not photo.exists()
+        assert client.delete(event_url, headers=headers).status_code == 404
+        assert all(client.get(event_url + suffix).status_code == 404 for suffix in ("", "/photo", "/clip"))
+        assert [item["id"] for item in client.get(f"{prefix}/events").json()["items"]] == ["offline-event"]
+        assert client.delete(f"{prefix}/events/offline-event", headers=headers).status_code == 204
+        assert guard.store.next_outbox() is None
+        assert guard.store.state("camera_offline") == "1"
+
+        outside = tmp_path / "unrelated.jpg"
+        outside.write_bytes(b"keep")
+        guard.store.create_event("other-event", "c6n", now, photo_path=str(outside), notify=False)
+        assert client.delete(f"{prefix}/events/other-event", headers=headers).status_code == 204
+        assert outside.read_bytes() == b"keep"
+
+
 def test_auth_settings_and_pause(tmp_path: Path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash("long-test-password"))

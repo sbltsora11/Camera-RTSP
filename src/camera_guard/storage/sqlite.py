@@ -195,6 +195,24 @@ class Store:
             self.set_clip(event_id, "deleted")
             return "deleted"
 
+    def delete_event(self, event_id: str, data_dir: Path) -> str | None:
+        with self.lock:
+            item = self.event(event_id)
+            if item is None:
+                return None
+            if item["send_status"] == "sending":
+                return "sending"
+            if item["clip_status"] == "pending":
+                return "pending"
+
+            self.delete_clip(event_id, data_dir / "clips")
+            if item["photo_path"]:
+                photo = Path(item["photo_path"])
+                if not photo.is_symlink() and photo.resolve().is_relative_to((data_dir / "snapshots").resolve()):
+                    photo.unlink(missing_ok=True)
+            self.db.execute("DELETE FROM events WHERE id=?", (event_id,))
+            return "deleted"
+
     def feedback(self, event_id: str, verdict: str) -> bool:
         if verdict not in {"correct", "false_alarm"}:
             raise ValueError("Invalid feedback")

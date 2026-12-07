@@ -273,6 +273,23 @@ def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None
             raise HTTPException(404)
         return item
 
+    @shared.delete("/events/{event_id}", status_code=204)
+    def delete_event(request: Request, event_id: str):
+        session(request, csrf=True)
+        guard = get_guard(request)
+        try:
+            status = guard.store.delete_event(event_id, guard.data_dir)
+        except OSError as exc:
+            LOG.warning("Không xoá được dữ liệu sự kiện: %s", type(exc).__name__)
+            raise HTTPException(500, "Không xoá hết dữ liệu sự kiện. Hãy thử lại.") from exc
+        if status is None:
+            raise HTTPException(404, "Sự kiện không còn trong lịch sử")
+        if status == "sending":
+            raise HTTPException(409, "Đang gửi cảnh báo. Hãy thử lại sau.")
+        if status == "pending":
+            raise HTTPException(409, "Đang tạo clip. Hãy thử lại sau.")
+        return Response(status_code=204)
+
     @shared.get("/events/{event_id}/photo")
     def event_photo(request: Request, event_id: str):
         session(request)

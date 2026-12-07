@@ -23,6 +23,7 @@ let roiHistory = [];
 let statusBusy = false;
 let previewBusy = false;
 let eventsBusy = false;
+let eventsRefreshPending = false;
 let recentBusy = false;
 let demoUploadBusy = false;
 let demoZoom = 100;
@@ -262,7 +263,7 @@ function renderEvents(data) {
         remove.setAttribute('aria-label', `Xoá video của sự kiện lúc ${localTime(item.captured_at)}`);
         remove.onclick = async () => {
           if (!window.confirm(`Xoá vĩnh viễn video của sự kiện lúc ${localTime(item.captured_at)}?`)) return;
-          const result = $('clip-action-status');
+          const result = $('event-action-status');
           result.textContent = '';
           remove.disabled = true;
           try {
@@ -306,6 +307,27 @@ function renderEvents(data) {
       }
       actions.append(feedbackStatus);
     }
+    const removeEvent = document.createElement('button');
+    removeEvent.textContent = 'Xoá sự kiện';
+    removeEvent.setAttribute('aria-label', `Xoá sự kiện: ${title.textContent}`);
+    removeEvent.onclick = async () => {
+      if (!window.confirm(`Xoá vĩnh viễn sự kiện “${title.textContent}” cùng ảnh và video lưu trên máy?`)) return;
+      const result = $('event-action-status');
+      result.textContent = '';
+      removeEvent.disabled = true;
+      try {
+        await api(`${apiRoot}/events/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+        row.remove();
+        result.className = 'success';
+        result.textContent = 'Đã xoá sự kiện.';
+      } catch (error) {
+        result.className = 'error';
+        result.textContent = error.message;
+        removeEvent.disabled = false;
+      }
+      await loadEvents();
+    };
+    actions.append(removeEvent);
     row.append(image, info, actions);
     list.append(row);
   }
@@ -315,11 +337,31 @@ function renderEvents(data) {
 }
 
 async function loadEvents() {
-  if (document.hidden || currentView !== 'events' || eventsBusy) return;
+  if (document.hidden || currentView !== 'events') return;
+  if (eventsBusy) {
+    eventsRefreshPending = true;
+    return;
+  }
   eventsBusy = true;
-  try { renderEvents(await api(`${apiRoot}/events?` + eventQuery())); }
+  try {
+    const data = await api(`${apiRoot}/events?` + eventQuery());
+    if (eventsRefreshPending) return;
+    const lastPage = Math.max(1, Math.ceil(data.total / 20));
+    if (eventPage > lastPage) {
+      eventPage = lastPage;
+      eventsRefreshPending = true;
+      return;
+    }
+    renderEvents(data);
+  }
   catch (error) { $('event-list').textContent = error.message; }
-  finally { eventsBusy = false; }
+  finally {
+    eventsBusy = false;
+    if (eventsRefreshPending) {
+      eventsRefreshPending = false;
+      void loadEvents();
+    }
+  }
 }
 
 async function loadRecent() {
