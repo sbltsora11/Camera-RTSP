@@ -9,3 +9,7 @@ dialog video{display:block;width:100%;max-height:75vh;margin-top:12px}
 #demo-file{max-width:100%;min-width:0}
 #demo-upload-result:empty{display:none}
 a.nav{display:block;padding:10px 16px;border-radius:10px;color:inherit;text-decoration:none}a.nav:hover{background:#e8f3ed}a.nav:focus-visible{outline:3px solid #1b8460;outline-offset:2px}@media(max-width:850px){.sidebar nav{flex-wrap:wrap}a.nav{padding:8px}}
+.demo-preview{overflow:auto;grid-template:100% / 100%;place-items:safe center}
+.demo-preview:focus-visible{outline:3px solid #1b8460;outline-offset:2px}
+.demo-preview img{width:var(--demo-zoom,100%);height:var(--demo-zoom,100%)}
+.demo-zoom:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}

@@ -25,6 +25,7 @@ let previewBusy = false;
 let eventsBusy = false;
 let recentBusy = false;
 let demoUploadBusy = false;
+let demoZoom = 100;
 
 function csrf() {
   const name = demo && !integratedDemo ? 'guard_demo_csrf=' : 'guard_csrf=';
@@ -156,6 +157,7 @@ async function loadPreview() {
         $('preview').hidden = true;
         $('preview-empty').hidden = false;
         $('demo-people').hidden = true;
+        $('demo-zoom').hidden = true;
       }
       return;
     }
@@ -167,6 +169,7 @@ async function loadPreview() {
     image.hidden = false;
     $('preview-empty').hidden = true;
     if (demo) {
+      $('demo-zoom').hidden = false;
       const count = response.headers.get('X-Person-Count');
       const people = $('demo-people');
       people.hidden = count === null;
@@ -178,6 +181,19 @@ async function loadPreview() {
     if (old) URL.revokeObjectURL(old);
   } catch { /* Status polling reports connectivity. */ }
   finally { previewBusy = false; }
+}
+
+function setDemoZoom(percent) {
+  const viewport = $('demo-preview');
+  const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / viewport.scrollWidth;
+  const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / viewport.scrollHeight;
+  demoZoom = Math.max(50, Math.min(300, percent));
+  viewport.style.setProperty('--demo-zoom', `${demoZoom}%`);
+  viewport.scrollLeft = centerX * viewport.scrollWidth - viewport.clientWidth / 2;
+  viewport.scrollTop = centerY * viewport.scrollHeight - viewport.clientHeight / 2;
+  $('demo-zoom-in').disabled = demoZoom === 300;
+  $('demo-zoom-out').disabled = demoZoom === 50;
+  $('demo-zoom-level').textContent = `${demoZoom}%`;
 }
 
 function eventQuery() {
@@ -577,6 +593,12 @@ $('test-telegram').onclick = async () => {
   catch (error) { $('test-result').textContent = error.message; }
   finally { button.disabled = false; }
 };
+
+if (demo) {
+  $('demo-zoom-out').onclick = () => setDemoZoom(demoZoom - 25);
+  $('demo-zoom-in').onclick = () => setDemoZoom(demoZoom + 25);
+  $('demo-zoom-reset').onclick = () => setDemoZoom(100);
+}
 
 if (demo) $('demo-upload').onsubmit = async event => {
   event.preventDefault();
