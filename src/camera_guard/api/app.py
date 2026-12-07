@@ -13,13 +13,15 @@ from zoneinfo import ZoneInfo
 from anyio import open_file
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
 
-from camera_guard.api.auth import check_origin, create_session, delete_session, session, verify_password
+from camera_guard.api.auth import check_origin, create_session, delete_session, password_hash, session, verify_password
 from camera_guard.app import CameraGuard, validate_demo_video
 from camera_guard.config import ConfigError
 from camera_guard.notifications.telegram import TelegramError
@@ -33,6 +35,12 @@ DEMO_UPLOAD_LIMIT = 100 * 1024 * 1024
 
 class LoginBody(BaseModel):
     password: str
+
+
+class PasswordChangeBody(BaseModel):
+    current_password: str
+    new_password: str
+    confirm_password: str
 
 
 class MonitoringBody(BaseModel):
@@ -72,6 +80,7 @@ def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None
     session_cookie = "guard_demo_session" if demo else "guard_session"
     csrf_cookie = "guard_demo_csrf" if demo else "guard_csrf"
     demo_lock = Lock()
+    auth_lock = Lock()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -153,13 +162,22 @@ def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None
                 )
             return templates.TemplateResponse(request, "dashboard.html", {"demo": True, "integrated_demo": True})
 
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        if request.url.path.rstrip("/") == "/api/v1/auth/password":
+            return JSONResponse({"detail": "Dữ liệu đổi mật khẩu không hợp lệ"}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
+
+    def admin_password_hash(request: Request) -> str:
+        return request.app.state.guard.store.state("web_password_hash") or os.getenv("WEB_ADMIN_PASSWORD_HASH", "")
+
     @app.post("/api/v1/auth/login")
     def login(request: Request, body: LoginBody):
         check_origin(request)
-        encoded = os.getenv("WEB_ADMIN_PASSWORD_HASH", "")
-        if not encoded or not verify_password(body.password, encoded):
-            raise HTTPException(401, "Mật khẩu không đúng hoặc chưa cấu hình")
-        token, csrf = create_session(request)
+        with auth_lock:
+            if not verify_password(body.password, admin_password_hash(request)):
+                raise HTTPException(401, "Mật khẩu không đúng hoặc chưa cấu hình")
+            token, csrf = create_session(request)
         response = JSONResponse({"ok": True, "csrf": csrf})
         _, settings = request.app.state.guard.config.snapshot()
         secure_cookie = request.url.scheme == "https" or (not demo and bool(settings["web"].get("secure_cookie", False)))
@@ -167,14 +185,33 @@ def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None
         response.set_cookie(csrf_cookie, csrf, httponly=False, samesite="strict", secure=secure_cookie, max_age=604800)
         return response
 
-    @app.post("/api/v1/auth/logout")
-    def logout(request: Request):
-        session(request, csrf=True)
-        delete_session(request)
+    def signed_out_response():
         response = JSONResponse({"ok": True})
         response.delete_cookie(session_cookie)
         response.delete_cookie(csrf_cookie)
         return response
+
+    @app.post("/api/v1/auth/logout")
+    def logout(request: Request):
+        session(request, csrf=True)
+        delete_session(request)
+        return signed_out_response()
+
+    if not demo:
+        @app.post("/api/v1/auth/password")
+        def change_password(request: Request, body: PasswordChangeBody):
+            with auth_lock:
+                session(request, csrf=True)
+                if not 12 <= len(body.new_password) <= 1024:
+                    raise HTTPException(400, "Mật khẩu mới cần từ 12 đến 1024 ký tự")
+                if body.new_password != body.confirm_password:
+                    raise HTTPException(400, "Xác nhận mật khẩu mới không khớp")
+                if not verify_password(body.current_password, admin_password_hash(request)):
+                    raise HTTPException(400, "Mật khẩu hiện tại không đúng")
+                if body.new_password == body.current_password:
+                    raise HTTPException(400, "Mật khẩu mới phải khác mật khẩu hiện tại")
+                request.app.state.guard.store.change_web_password(password_hash(body.new_password))
+            return signed_out_response()
 
     @shared.get("/status")
     def status(request: Request):

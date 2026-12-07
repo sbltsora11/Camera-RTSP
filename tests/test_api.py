@@ -11,6 +11,48 @@ from camera_guard.api.auth import password_hash
 from camera_guard.notifications.telegram import Telegram
 
 
+def test_web_password_change_revokes_sessions_and_survives_restart(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    old = "long-test-password"
+    new = "new-long-password"
+    monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash(old))
+    config = tmp_path / "config.yaml"
+    config.write_bytes((Path(__file__).parents[1] / "config/config.example.yaml").read_bytes())
+    login_url = "/api/v1/auth/login"
+    change_url = "/api/v1/auth/password"
+    status_url = "/api/v1/status"
+    body = {"current_password": old, "new_password": new, "confirm_password": new}
+
+    with TestClient(create_app(config)) as client:
+        assert client.post(change_url, json=body).status_code == 401
+        assert client.post(login_url, json={"password": old}).status_code == 200
+        previous_cookies = dict(client.cookies)
+        login = client.post(login_url, json={"password": old})
+        headers = {"X-CSRF-Token": login.json()["csrf"]}
+        assert 'id="password-form"' in client.get("/").text
+        assert client.post(change_url, json=body).status_code == 403
+        assert client.post(change_url, json=body, headers=headers | {"Origin": "https://other.example"}).status_code == 403
+        assert client.post(change_url, json=body | {"current_password": "wrong"}, headers=headers).status_code == 400
+        assert client.post(change_url, json=body | {"confirm_password": "different"}, headers=headers).status_code == 400
+        assert client.post(change_url, json=body | {"new_password": "short", "confirm_password": "short"}, headers=headers).status_code == 400
+        invalid = client.post(change_url, json=body | {"confirm_password": []}, headers=headers)
+        assert invalid.status_code == 422 and old not in invalid.text and new not in invalid.text
+        assert client.post(change_url, json=body, headers=headers).status_code == 200
+        assert not client.cookies
+        client.cookies.update(previous_cookies)
+        assert client.get(status_url).status_code == 401
+        assert client.post(login_url, json={"password": old}).status_code == 401
+
+    with TestClient(create_app(config)) as client:
+        assert client.post(login_url, json={"password": new}).status_code == 200
+
+    reset = "reset-long-password"
+    monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash(reset))
+    with TestClient(create_app(config)) as client:
+        assert client.post(login_url, json={"password": reset}).status_code == 200
+        assert client.post(login_url, json={"password": new}).status_code == 401
+
+
 @pytest.mark.parametrize("prefix", ["/api/v1", "/demo/api/v1"])
 def test_delete_event_clip_preserves_event_and_photo(tmp_path, monkeypatch, prefix):
     monkeypatch.chdir(tmp_path)

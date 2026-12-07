@@ -531,6 +531,33 @@ $('monitor-button').onclick = async () => {
   } catch (error) { alert(error.message); }
   finally { button.disabled = false; }
 };
+const passwordForm = $('password-form');
+if (passwordForm) {
+  passwordForm.onsubmit = async event => {
+    event.preventDefault();
+    const button = event.submitter;
+    const error = $('password-error');
+    button.disabled = true;
+    error.textContent = '';
+    try {
+      await api('/api/v1/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: $('current-password').value,
+          new_password: $('new-password').value,
+          confirm_password: $('confirm-password').value
+        })
+      });
+      passwordForm.reset();
+      location.href = '/';
+    } catch (err) {
+      error.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
 $('logout').onclick = async () => {
   try { await api('/api/v1/auth/logout', { method: 'POST' }); location.href = '/'; }
   catch (error) { alert(error.message); }

@@ -8,6 +8,12 @@ Clip nghi té ngã và nghi bất động mới dài khoảng 45 giây: 5 giây 
 
 Chạy `scripts/check_environment.py` trước; script chỉ báo biến bí mật đã được đặt hay chưa, không in giá trị. Sau đó kiểm tra `RTSP_URL` bằng `scripts/check_rtsp.py`, gửi ảnh thử chủ động bằng `scripts/check_telegram.py`, và đo cả hai model với video ngày/đêm C6N bằng `scripts/benchmark.py`. Cấu hình thực tế ở `config/config.yaml`, secret ở `.env`, model ở `models/weights/`. Không đưa các file này vào Git.
 
+## Đổi mật khẩu web
+
+Trong dashboard, mở **Cài đặt → Đổi mật khẩu đăng nhập** rồi nhập mật khẩu hiện tại và mật khẩu mới (12–1024 ký tự). Sau khi lưu, mọi phiên đăng nhập của dashboard bị đóng. Đăng nhập lại bằng mật khẩu mới.
+
+Hash mới nằm trong SQLite và có hiệu lực sau khi khởi động lại. Nếu quên mật khẩu, dùng `python -m camera_guard --hash-password` để tạo hash mới, thay giá trị `WEB_ADMIN_PASSWORD_HASH` đang dùng và khởi động lại ứng dụng. Khi giá trị cấu hình thay đổi, ứng dụng áp dụng hash cấu hình mới và thu hồi các phiên hiện có. Bản sao lưu SQLite chứa hash quản trị và cần được lưu riêng tư.
+
 ## Trạng thái và lỗi
 
 - **Mất camera:** kiểm tra nguồn, Wi-Fi/LAN, RTSP URL và quyền RTSP. Reader tự khởi động lại FFmpeg sau 10 giây thiếu frame và reconnect theo backoff tối đa 30 giây.

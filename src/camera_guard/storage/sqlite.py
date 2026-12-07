@@ -67,11 +67,23 @@ class Store:
                 self.db.execute("BEGIN IMMEDIATE")
                 try:
                     self.db.execute("DELETE FROM sessions")
+                    self.db.execute("DELETE FROM state WHERE key='web_password_hash'")
                     self.db.execute("INSERT INTO state(key,value) VALUES('password_fingerprint',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (fingerprint,))
                     self.db.execute("COMMIT")
                 except Exception:
                     self.db.execute("ROLLBACK")
                     raise
+
+    def change_web_password(self, encoded: str) -> None:
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                self.set_state("web_password_hash", encoded)
+                self.db.execute("DELETE FROM sessions")
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
 
     def create_event(self, event_id: str, camera_id: str, captured_at: str, photo_path: str | None = None, kind: str = "person_present", *,
                      track_ref: str | None = None, rule_version: str | None = None, model_version: str | None = None,
