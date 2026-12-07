@@ -14,7 +14,7 @@ from camera_guard.notifications.telegram import Telegram
 def test_web_password_change_revokes_sessions_and_survives_restart(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     old = "long-test-password"
-    new = "new-long-password"
+    new = "web-42"
     monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash(old))
     config = tmp_path / "config.yaml"
     config.write_bytes((Path(__file__).parents[1] / "config/config.example.yaml").read_bytes())
@@ -29,7 +29,8 @@ def test_web_password_change_revokes_sessions_and_survives_restart(tmp_path, mon
         previous_cookies = dict(client.cookies)
         login = client.post(login_url, json={"password": old})
         headers = {"X-CSRF-Token": login.json()["csrf"]}
-        assert 'id="password-form"' in client.get("/").text
+        dashboard = client.get("/").text
+        assert 'id="password-form"' in dashboard
         assert client.post(change_url, json=body).status_code == 403
         assert client.post(change_url, json=body, headers=headers | {"Origin": "https://other.example"}).status_code == 403
         assert client.post(change_url, json=body | {"current_password": "wrong"}, headers=headers).status_code == 400
@@ -38,6 +39,7 @@ def test_web_password_change_revokes_sessions_and_survives_restart(tmp_path, mon
         invalid = client.post(change_url, json=body | {"confirm_password": []}, headers=headers)
         assert invalid.status_code == 422 and old not in invalid.text and new not in invalid.text
         assert client.post(change_url, json=body, headers=headers).status_code == 200
+        assert dashboard.count('minlength="6"') == 2
         assert not client.cookies
         client.cookies.update(previous_cookies)
         assert client.get(status_url).status_code == 401

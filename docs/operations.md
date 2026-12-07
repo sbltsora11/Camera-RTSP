@@ -10,7 +10,7 @@ Chạy `scripts/check_environment.py` trước; script chỉ báo biến bí m�
 
 ## Đổi mật khẩu web
 
-Trong dashboard, mở **Cài đặt → Đổi mật khẩu đăng nhập** rồi nhập mật khẩu hiện tại và mật khẩu mới (12–1024 ký tự). Sau khi lưu, mọi phiên đăng nhập của dashboard bị đóng. Đăng nhập lại bằng mật khẩu mới.
+Trong dashboard, mở **Cài đặt → Đổi mật khẩu đăng nhập** rồi nhập mật khẩu hiện tại và mật khẩu mới (6–1024 ký tự). Sau khi lưu, mọi phiên đăng nhập của dashboard bị đóng. Đăng nhập lại bằng mật khẩu mới.
 
 Hash mới nằm trong SQLite và có hiệu lực sau khi khởi động lại. Nếu quên mật khẩu, dùng `python -m camera_guard --hash-password` để tạo hash mới, thay giá trị `WEB_ADMIN_PASSWORD_HASH` đang dùng và khởi động lại ứng dụng. Khi giá trị cấu hình thay đổi, ứng dụng áp dụng hash cấu hình mới và thu hồi các phiên hiện có. Bản sao lưu SQLite chứa hash quản trị và cần được lưu riêng tư.
 

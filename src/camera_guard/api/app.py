@@ -202,8 +202,8 @@ def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None
         def change_password(request: Request, body: PasswordChangeBody):
             with auth_lock:
                 session(request, csrf=True)
-                if not 12 <= len(body.new_password) <= 1024:
-                    raise HTTPException(400, "Mật khẩu mới cần từ 12 đến 1024 ký tự")
+                if not 6 <= len(body.new_password) <= 1024:
+                    raise HTTPException(400, "Mật khẩu mới cần từ 6 đến 1024 ký tự")
                 if body.new_password != body.confirm_password:
                     raise HTTPException(400, "Xác nhận mật khẩu mới không khớp")
                 if not verify_password(body.current_password, admin_password_hash(request)):
