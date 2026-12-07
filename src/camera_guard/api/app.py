@@ -298,6 +298,23 @@ def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None
             raise HTTPException(410, "Clip không còn hoặc tạo thất bại")
         return FileResponse(path, media_type="video/mp4", filename=f"{event_id}.mp4" if download else None)
 
+    @shared.delete("/events/{event_id}/clip", status_code=204)
+    def delete_event_clip(request: Request, event_id: str):
+        session(request, csrf=True)
+        guard = get_guard(request)
+        try:
+            status = guard.store.delete_clip(event_id, guard.data_dir / "clips")
+        except OSError as exc:
+            LOG.warning("Không xoá được clip sự kiện: %s", exc)
+            raise HTTPException(500, "Không xoá được video. Hãy thử lại.") from exc
+        if status is None:
+            raise HTTPException(404)
+        if status == "pending":
+            raise HTTPException(409, "Clip đang được tạo")
+        if status != "deleted":
+            raise HTTPException(410, "Clip không còn hoặc tạo thất bại")
+        return Response(status_code=204)
+
     @shared.put("/events/{event_id}/feedback")
     def feedback(request: Request, event_id: str, body: FeedbackBody):
         session(request, csrf=True)

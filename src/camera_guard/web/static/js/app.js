@@ -10,7 +10,7 @@ const labels = {
 };
 const eventLabels = { person_present: 'Người xuất hiện', camera_offline: 'Mất kết nối camera',
   suspected_fall: 'Nghi té ngã', suspected_inactivity: 'Nghi bất động sau té ngã' };
-const clipLabels = { pending: 'Clip đang tạo', ready: 'Tải clip', failed: 'Không tạo được clip', expired: 'Clip đã hết hạn', none: '' };
+const clipLabels = { pending: 'Clip đang tạo', ready: 'Tải clip', failed: 'Không tạo được clip', expired: 'Clip đã hết hạn', deleted: 'Video đã xoá', none: '' };
 let cameraId = 'c6n';
 let enabled = true;
 let currentView = 'overview';
@@ -251,14 +251,39 @@ function renderEvents(data) {
       const clip = document.createElement(item.clip_status === 'ready' ? 'a' : 'span');
       clip.textContent = (clipLabels[item.clip_status] || item.clip_status) + (item.clip_partial ? ' (thiếu đoạn)' : '');
       if (item.clip_status === 'ready') {
-        clip.href = `${apiRoot}/events/${encodeURIComponent(item.id)}/clip?download=true`;
+        const clipUrl = `${apiRoot}/events/${encodeURIComponent(item.id)}/clip`;
+        clip.href = `${clipUrl}?download=true`;
         clip.className = 'clip-link';
         const watch = document.createElement('button');
         watch.textContent = 'Xem clip';
         watch.onclick = () => openClip(item);
-        actions.append(watch);
+        const remove = document.createElement('button');
+        remove.textContent = 'Xoá video';
+        remove.setAttribute('aria-label', `Xoá video của sự kiện lúc ${localTime(item.captured_at)}`);
+        remove.onclick = async () => {
+          if (!window.confirm(`Xoá vĩnh viễn video của sự kiện lúc ${localTime(item.captured_at)}?`)) return;
+          const result = $('clip-action-status');
+          result.textContent = '';
+          remove.disabled = true;
+          try {
+            await api(clipUrl, { method: 'DELETE' });
+            result.className = 'success';
+            result.textContent = 'Đã xoá video.';
+            const deleted = document.createElement('span');
+            deleted.textContent = clipLabels.deleted;
+            clip.replaceWith(deleted);
+            watch.remove();
+            remove.remove();
+          } catch (error) {
+            result.className = 'error';
+            result.textContent = error.message;
+            remove.disabled = false;
+          }
+        };
+        actions.append(watch, clip, remove);
+      } else {
+        actions.append(clip);
       }
-      actions.append(clip);
     }
     if (item.kind !== 'camera_offline') {
       const feedbackStatus = document.createElement('small');

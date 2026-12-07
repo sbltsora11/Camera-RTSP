@@ -173,10 +173,27 @@ class Store:
             self.db.execute("UPDATE events SET send_status='cancelled' WHERE kind=? AND send_status='pending'", (kind,))
 
     def set_clip(self, event_id: str, status: str, path: str | None = None, partial: bool = False):
-        if status not in {"ready", "failed", "expired"} or (status == "ready" and (not path or not Path(path).is_file())):
+        if status not in {"ready", "failed", "expired", "deleted"} or (status == "ready" and (not path or not Path(path).is_file())):
             raise ValueError("Invalid clip result")
         with self.lock:
             self.db.execute("UPDATE events SET clip_status=?,clip_path=?,clip_partial=? WHERE id=?", (status, path, int(partial), event_id))
+
+    def delete_clip(self, event_id: str, root: Path) -> str | None:
+        with self.lock:
+            item = self.event(event_id)
+            if item is None:
+                return None
+            status = item["clip_status"]
+            if status != "ready":
+                return status
+            if not item["clip_path"]:
+                return "unavailable"
+            path = Path(item["clip_path"])
+            if path.parent.resolve() != root.resolve() or path.is_symlink():
+                return "unavailable"
+            path.unlink(missing_ok=True)
+            self.set_clip(event_id, "deleted")
+            return "deleted"
 
     def feedback(self, event_id: str, verdict: str) -> bool:
         if verdict not in {"correct", "false_alarm"}:

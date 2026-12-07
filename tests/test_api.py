@@ -2,12 +2,59 @@ from pathlib import Path
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
 from camera_guard.api.app import create_app
 from camera_guard.api.auth import password_hash
 from camera_guard.notifications.telegram import Telegram
+
+
+@pytest.mark.parametrize("prefix", ["/api/v1", "/demo/api/v1"])
+def test_delete_event_clip_preserves_event_and_photo(tmp_path, monkeypatch, prefix):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash("long-test-password"))
+    config = tmp_path / "config.yaml"
+    config.write_bytes((Path(__file__).parents[1] / "config/config.example.yaml").read_bytes())
+    app = create_app(config)
+    event_url = f"{prefix}/events/test-event"
+    clip_url = f"{event_url}/clip"
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
+        assert client.delete(clip_url).status_code == 401
+        login = client.post("/api/v1/auth/login", json={"password": "long-test-password"})
+        headers = {"X-CSRF-Token": login.json()["csrf"]}
+        assert client.delete(clip_url, headers=headers).status_code == 404
+        guard = app.state.demo_guard if prefix.startswith("/demo/") else app.state.guard
+        photo = guard.data_dir / "snapshots" / "test-event.jpg"
+        photo.parent.mkdir(exist_ok=True)
+        photo.write_bytes(b"photo")
+        guard.store.create_event("test-event", "c6n", datetime.now(timezone.utc).isoformat(),
+                                 photo_path=str(photo), clip_pending=True)
+        assert client.delete(clip_url, headers=headers).status_code == 409
+
+        outside = tmp_path / "outside.mp4"
+        outside.write_bytes(b"keep")
+        guard.store.set_clip("test-event", "ready", str(outside))
+        assert client.delete(clip_url, headers=headers).status_code == 410
+        assert outside.read_bytes() == b"keep"
+
+        clip = guard.data_dir / "clips" / "test-event.mp4"
+        clip.parent.mkdir(exist_ok=True)
+        clip.write_bytes(b"video")
+        guard.store.set_clip("test-event", "ready", str(clip), partial=True)
+        assert client.delete(clip_url).status_code == 403
+        assert client.delete(clip_url, headers=headers | {"Origin": "https://other.example"}).status_code == 403
+        assert client.get(clip_url).content == b"video"
+        assert client.delete(clip_url, headers=headers).status_code == 204
+        assert client.delete(clip_url, headers=headers).status_code == 204
+        assert not clip.exists()
+        assert client.get(clip_url).status_code == 410
+        assert client.get(f"{event_url}/photo").content == b"photo"
+        event = client.get(event_url).json()
+        assert event["has_clip"] is False
+        assert event["clip_status"] == "deleted" and not event["clip_partial"]
+        assert client.get(f"{prefix}/events").json()["items"][0]["clip_status"] == "deleted"
 
 
 def test_auth_settings_and_pause(tmp_path: Path, monkeypatch):
