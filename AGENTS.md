@@ -30,9 +30,13 @@ Use four-space indentation, `snake_case` for Python functions/modules, and `Pasc
 
 Use pytest with `tests/test_*.py` files and descriptive `test_*` functions. Cover changed behavior and relevant failure paths; prefer deterministic tests with temporary storage and mocked external services. Run the Node check when changing ROI interactions. No numeric coverage threshold is configured. Real-camera, model, and Telegram validation is separate; document any hardware checks performed.
 
+After each change, run the relevant tests and restart the application to verify it runs. Report any checks that could not be performed and why.
+
 ## Commit & Pull Request Guidelines
 
 History currently contains only `v1 version`, so no detailed commit convention is established. Use concise, imperative subjects describing the change. PRs should explain behavior, list validation results and remaining limitations, link relevant issues, and include screenshots for visible web changes.
+
+For each new feature, create a separate branch, commit the completed changes, and push that branch to the remote.
 
 ## Security & Configuration
 
