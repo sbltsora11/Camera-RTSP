@@ -181,7 +181,7 @@ rtsp/
 ├── plan.md
 ├── README.md                          # Cài đặt và chạy nhanh
 ├── pyproject.toml                     # Package, dependency và cấu hình công cụ
-├── requirements.lock                  # Phiên bản runtime đã kiểm thử
+├── requirements/requirements.lock     # Phiên bản runtime đã kiểm thử
 ├── .gitignore
 ├── .env.example                       # Tên biến môi trường, chỉ có placeholder
 ├── .env                               # Bí mật tại máy; không commit

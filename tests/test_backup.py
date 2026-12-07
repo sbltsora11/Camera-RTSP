@@ -13,10 +13,12 @@ from scripts.backup_v1 import backup, restore, verify
 @pytest.fixture
 def project(tmp_path):
     root = tmp_path / "project"
-    for name in ("src", "scripts", "deploy", "tests", "models/weights", "config", "data/snapshots", "docs"):
+    for name in ("src", "scripts", "deploy", "tests", "models/weights", "config", "data/snapshots", "docs", "plan", "requirements"):
         (root / name).mkdir(parents=True)
-    for name in ("pyproject.toml", "requirements.lock", "requirements-dev.lock", "requirements-export.lock", "README.md", "models/manifest.json", "plan.md", ".env.example"):
+    for name in ("pyproject.toml", "README.md", "map.md", "hướng dẫn.md", "models/manifest.json", "plan/plan.md", ".env.example"):
         (root / name).write_text("fixture", encoding="utf-8")
+    for name in ("requirements", "requirements-dev", "requirements-export", "requirements-pose-export"):
+        (root / "requirements" / f"{name}.lock").write_text("fixture", encoding="utf-8")
     settings = yaml.safe_load((Path(__file__).parents[1] / "config/config.example.yaml").read_text(encoding="utf-8"))
     for role in ("primary", "fallback"):
         (root / settings["model"][role]).write_bytes(b"model")
@@ -47,6 +49,11 @@ def test_wal_backup_and_isolated_restore_preserve_events_outbox_and_models(proje
     source.create_event("later", "c6n", datetime.now(timezone.utc).isoformat(), kind="camera_offline")
     restored_root = tmp_path / "restored"
     restore(destination, restored_root)
+    assert {path.name for path in (restored_root / "requirements").glob("*.lock")} == {
+        "requirements.lock", "requirements-dev.lock", "requirements-export.lock", "requirements-pose-export.lock",
+    }
+    assert (restored_root / "plan/plan.md").is_file()
+    assert (restored_root / "hướng dẫn.md").is_file()
     restored = Store(restored_root / "data/events.sqlite3")
     try:
         person = restored.event("person")

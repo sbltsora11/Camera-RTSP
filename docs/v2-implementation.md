@@ -71,13 +71,13 @@ Unit tests có chuỗi nhanh/chậm, ngồi nhanh, cúi không tụt hông, nằ
 
 ## Chạy và vận hành
 
-Cài lại `requirements.lock` và editable package theo README. ByteTrack bổ sung supervision/SciPy và dependency của thư viện; dùng một bản `opencv-python` cùng phiên bản 4.14.0.94 thay `opencv-python-headless`, không cài hai wheel cùng ghi module cv2. Runtime/export pose vẫn tách môi trường.
+Cài lại `requirements/requirements.lock` và editable package theo README. ByteTrack bổ sung supervision/SciPy và dependency của thư viện; dùng một bản `opencv-python` cùng phiên bản 4.14.0.94 thay `opencv-python-headless`, không cài hai wheel cùng ghi module cv2. Runtime/export pose vẫn tách môi trường.
 
 Nếu nâng cấp một venv V1 đã có headless, gỡ wheel đó rồi cài lại OpenCV để tránh hai package ghi chung module:
 
 ```powershell
 .venv\Scripts\python -m pip uninstall -y opencv-python-headless
-.venv\Scripts\python -m pip install -r requirements.lock
+.venv\Scripts\python -m pip install -r requirements/requirements.lock
 .venv\Scripts\python -m pip install --force-reinstall --no-deps opencv-python==4.14.0.94
 .venv\Scripts\python -m pip install -e . --no-deps
 ```

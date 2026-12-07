@@ -107,13 +107,13 @@ def backup(root: Path, config: Path, destination: Path) -> None:
             (staging / "config").mkdir()
             shutil.copy2(config, staging / "config/config.yaml")
             shutil.copy2(root / "config/config.example.yaml", staging / "config/config.example.yaml")
-            for directory in ("src", "scripts", "deploy", "tests", "models", "docs"):
+            for directory in ("src", "scripts", "deploy", "tests", "models", "docs", "plan"):
                 copy_directory(root / directory, staging / directory, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            for name in ("pyproject.toml", "requirements.lock", "requirements-dev.lock", "requirements-export.lock", "README.md", "plan.md", ".env.example"):
+            for name in ("pyproject.toml", "README.md", "map.md", "hướng dẫn.md", ".env.example"):
                 shutil.copy2(root / name, staging / name)
-            for name in ("planv2.md", "requirements-pose-export.lock"):
-                if (root / name).is_file():
-                    shutil.copy2(root / name, staging / name)
+            (staging / "requirements").mkdir()
+            for name in ("requirements.lock", "requirements-dev.lock", "requirements-export.lock", "requirements-pose-export.lock"):
+                shutil.copy2(root / "requirements" / name, staging / "requirements" / name)
             manifest = {
                 "format": 1,
                 "created_at_utc": datetime.now(timezone.utc).isoformat(),

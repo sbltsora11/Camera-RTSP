@@ -80,7 +80,7 @@
 ### Xuất model và hợp đồng đầu ra
 
 - [ ] Chốt nguồn, phiên bản, quyền sử dụng và checksum của model **RTMO-s**.
-- [x] Export RTMO-s sang **ONNX** trong môi trường export riêng, lưu script và cấu hình export. Đã xuất static batch=1, 640/480 bằng `scripts/export_pose_model.py`, checker/ORT đạt; môi trường riêng khóa trong `requirements-pose-export.lock`.
+- [x] Export RTMO-s sang **ONNX** trong môi trường export riêng, lưu script và cấu hình export. Đã xuất static batch=1, 640/480 bằng `scripts/export_pose_model.py`, checker/ORT đạt; môi trường riêng khóa trong `requirements/requirements-pose-export.lock`.
 - [x] Kiểm tra ONNX bằng ONNX Runtime: shape đầu vào/đầu ra, số keypoint, thứ tự keypoint, score, bbox và cách ánh xạ tọa độ về frame gốc. SDK ONNX chính thức đã qua checker; 17 keypoint COCO; kiểm tra adapter/CPU/DirectML tại `docs/v2-m1.md`.
 - [x] Viết adapter chuyển output RTMO-s thành kiểu dữ liệu chuẩn: `PersonPose {bbox, detection_score, keypoints, keypoint_scores, frame_id, sample_time, captured_at_utc}`; định nghĩa đồng hồ tại M3, tọa độ trả về trên ảnh gốc. Đã có `inference/pose.py`; chưa nối với tracking/rules.
 - [x] So sánh RTMO-s gốc và RTMO-s ONNX trên **cùng bộ ảnh/video**; kiểm tra sai số tọa độ và trường hợp nhiều người. Numerical parity đạt trên 150 frame mỗi kích thước, ảnh 4/2 người và ảnh không người; không thay nghiệm thu chất lượng theo nhãn.

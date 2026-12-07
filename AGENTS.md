@@ -12,7 +12,7 @@ Use Python 3.11 and install FFmpeg/ffprobe on PATH. From the repository root on 
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements-dev.lock
+.venv\Scripts\python -m pip install -r requirements/requirements-dev.lock
 .venv\Scripts\python -m pip install -e . --no-deps
 .venv\Scripts\python scripts/check_environment.py
 .venv\Scripts\python -m camera_guard --config config/config.yaml
@@ -20,7 +20,7 @@ python -m venv .venv
 node tests/test_roi_editor.cjs
 ```
 
-These commands create the environment, install locked runtime/test dependencies and the editable package, check prerequisites, start the app, and run Python and JavaScript checks. Follow `README.md` for configuration and the separate model-export environment using `requirements-export.lock`.
+These commands create the environment, install locked runtime/test dependencies and the editable package, check prerequisites, start the app, and run Python and JavaScript checks. Follow `README.md` for configuration and the separate model-export environment using `requirements/requirements-export.lock`.
 
 ## Coding Style & Naming Conventions
 

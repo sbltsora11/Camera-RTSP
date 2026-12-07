@@ -93,7 +93,7 @@ Người dùng xác nhận mất kết nối camera đã đạt; yêu cầu bỏ
 
 ## M1 bổ sung — local export và checkpoint parity
 
-Đã xuất tại máy static batch=1 cho 640 và 480, full ONNX checker và ORT CPU đạt, khóa riêng `requirements-pose-export.lock`. Checkpoint gốc đúng SHA-256; numerical PyTorch/ONNX parity đạt trên cùng 150 frame ở mỗi kích thước, cùng ảnh nhiều người/không người. Đây là đối chiếu chuyển đổi model, chưa phải đánh giá accuracy trên nhãn thực tế. Bản 480 đạt DML **35,84–37,95 FPS** trên mẫu so với khoảng 27–32 FPS ở 640; chưa chọn thay model V1 do chất lượng tùy góc chưa đủ kết luận. **70 pytest passed**, Node checks passed.
+Đã xuất tại máy static batch=1 cho 640 và 480, full ONNX checker và ORT CPU đạt, khóa riêng `requirements/requirements-pose-export.lock`. Checkpoint gốc đúng SHA-256; numerical PyTorch/ONNX parity đạt trên cùng 150 frame ở mỗi kích thước, cùng ảnh nhiều người/không người. Đây là đối chiếu chuyển đổi model, chưa phải đánh giá accuracy trên nhãn thực tế. Bản 480 đạt DML **35,84–37,95 FPS** trên mẫu so với khoảng 27–32 FPS ở 640; chưa chọn thay model V1 do chất lượng tùy góc chưa đủ kết luận. **70 pytest passed**, Node checks passed.
 
 Thử live RTMO 120 giây tại `data/m1-live-pose-20261022/`: **0 frame**, camera và kết nối TCP RTSP timeout. Không tính là PASS; cần camera kết nối lại để đo FPS/latency/tài nguyên. Đã hỏi người dùng kiểm tra camera. Các phần numerical parity/export đã hoàn tất, không chạy lại chỉ vì camera chưa sẵn sàng. [Báo cáo M1](v2-m1.md) ghi các ngưỡng, hash và phần còn thiếu.
 

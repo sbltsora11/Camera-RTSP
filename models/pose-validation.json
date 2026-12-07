@@ -23,7 +23,7 @@
       "max_keypoint_error_px": 0.0004070281783992392
     }
   },
-  "export_environment": "requirements-pose-export.lock",
+  "export_environment": "requirements/requirements-pose-export.lock",
   "live_pipeline": {
     "status": "technical_diagnostic_pass",
     "report": "data/m1-live-pose-20261024/summary.json",

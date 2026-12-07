@@ -24,20 +24,29 @@ Các đường dẫn được tính từ thư mục gốc của dự án.
 
 | Đường dẫn | Chức năng |
 | --- | --- |
+| [`requirements/`](requirements/) | Các file khóa phiên bản cho ứng dụng, kiểm thử, xuất YOLO và xuất RTMO-s. |
 | [`config/`](config/) | Chứa `config.example.yaml` để làm mẫu và `config.yaml` cho cấu hình chạy cục bộ. |
 | [`models/`](models/) | Thông tin mô hình, mã kiểm tra tính toàn vẹn, kết quả xác thực pose và giấy phép. Các tệp trọng số tải về nằm trong `models/weights/`. |
 | [`tests/`](tests/) | Kiểm thử tự động bằng pytest và kiểm thử trình chỉnh ROI bằng Node.js. |
 | [`scripts/`](scripts/) | Tiện ích kiểm tra môi trường, RTSP và Telegram, chuẩn bị mô hình, đo hiệu năng, phát lại video và sao lưu. |
 | [`deploy/windows/`](deploy/windows/) | Script PowerShell để chạy ứng dụng và cài hoặc gỡ tác vụ Windows Task Scheduler. |
+| [`start.bat`](start.bat), [`start-demo.bat`](start-demo.bat) | Điểm khởi chạy trên Windows cho giám sát camera và chế độ thử video độc lập. |
+
+## Tài liệu
+
+| Đường dẫn | Chức năng |
+| --- | --- |
+| [`README.md`](README.md) | Tổng quan, cài đặt và các chức năng của Camera Guard. |
+| [hướng dẫn.md](h%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn.md) | Các bước cài đặt, chạy camera, thử video và kiểm thử trên Windows. |
 | [`docs/`](docs/) | Tài liệu kiến trúc, vận hành, giao diện web và kết quả đánh giá. |
 | [`plan/`](plan/) | Kế hoạch theo phiên bản và tiến độ dự án. |
-| [`clipfall/`](clipfall/) | Clip té ngã dùng để đánh giá phát hiện sự kiện. |
 
 ## Thư mục cục bộ
 
 | Đường dẫn | Chức năng |
 | --- | --- |
 | `data/` | Cơ sở dữ liệu, ảnh, clip, log và kết quả benchmark được tạo khi chạy ứng dụng hoặc script. |
+| `clip/` | Video và dữ liệu keypoint dùng để đánh giá cục bộ. |
 | `tesst/` | Bộ video thử nghiệm cục bộ dùng để phát lại và đánh giá. |
 | `.venv/`, `.venv-export/`, `.venv-rtmo-export/` | Môi trường Python cho ứng dụng và các công cụ xuất mô hình. |
 | `.pytest_cache/` | Bộ nhớ đệm của pytest. |

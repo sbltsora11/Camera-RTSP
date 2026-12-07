@@ -1,21 +1,21 @@
 # Camera Guard — V1.1 và V2 thử nghiệm
 
-Ứng dụng giám sát một camera Ezviz C6N bằng RTSP, YOLO26 ONNX, cảnh báo ảnh qua Telegram và web nội bộ. Xem [plan.md](plan.md) để biết phạm vi và tiêu chí nghiệm thu.
+Ứng dụng giám sát một camera Ezviz C6N bằng RTSP, YOLO26 ONNX, cảnh báo ảnh qua Telegram và web nội bộ. Xem [hướng dẫn cài đặt và sử dụng](h%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn.md), [bản đồ dự án](map.md) và [kế hoạch V1](plan/plan.md).
 
 ## Cài đặt trên Windows
 
-1. Cài Python 3.11 và FFmpeg, thêm `ffmpeg`/`ffprobe` vào PATH. Tạo môi trường riêng: `python -m venv .venv`, `.venv\Scripts\python -m pip install -r requirements.lock`, rồi `.venv\Scripts\python -m pip install -e . --no-deps`.
+1. Cài Python 3.11 và FFmpeg, thêm `ffmpeg`/`ffprobe` vào PATH. Tạo môi trường riêng bằng `python -m venv .venv`, sau đó chạy `.venv\Scripts\python -m pip install -r requirements/requirements.lock` và `.venv\Scripts\python -m pip install -e . --no-deps`.
 2. Sao chép `.env.example` thành `.env`, điền `RTSP_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Tạo hash bằng `.venv\Scripts\python -m camera_guard --hash-password`, rồi đặt vào `WEB_ADMIN_PASSWORD_HASH` trong `.env`.
 3. Sao chép `config/config.example.yaml` thành `config/config.yaml`. Mặc định web chỉ mở tại `http://127.0.0.1:8000`.
-4. Trong môi trường export riêng (`.venv-export`), cài `requirements-export.lock` rồi chạy `scripts/export_model.py`. Chạy `scripts/compare_model.py` và `scripts/compare_adapter.py` trên ảnh kiểm tra; benchmark bằng video C6N trước khi dùng thực tế.
+4. Trong môi trường export riêng (`.venv-export`), cài `requirements/requirements-export.lock` rồi chạy `scripts/export_model.py`. Chạy `scripts/compare_model.py` và `scripts/compare_adapter.py` trên ảnh kiểm tra; benchmark bằng video C6N trước khi dùng thực tế. Xem [hướng dẫn xuất RTMO-s](docs/v2-m1.md) để chuẩn bị môi trường pose riêng.
 5. Kiểm tra điều kiện cục bộ bằng `.venv\Scripts\python scripts/check_environment.py`, kiểm tra kết nối bằng `.venv\Scripts\python scripts/check_rtsp.py` và gửi ảnh thử bằng `.venv\Scripts\python scripts/check_telegram.py`.
 6. Chạy `.venv\Scripts\python -m camera_guard --config config/config.yaml`. Mở web trên máy này và đăng nhập bằng mật khẩu đã tạo.
 
-Kiểm thử offline: cài `requirements-dev.lock` rồi chạy `.venv\Scripts\python -m pytest -q`.
+Để kiểm thử offline, cài `requirements/requirements-dev.lock` rồi chạy `.venv\Scripts\python -m pytest -q`. Chạy thêm `node tests/test_roi_editor.cjs` để kiểm tra trình chỉnh ROI.
 
 Kết quả kiểm tra nền tảng và những phép đo còn thiếu nằm ở [docs/benchmarks.md](docs/benchmarks.md). Xem thêm [kiến trúc](docs/architecture.md), [web](docs/web.md) và [vận hành](docs/operations.md).
 
-V2 đã có **baseline thử nghiệm tích hợp**: RTMO-s/ByteTrack, kiểm tra pose, lịch sử theo người, nghi té ngã, bất động sau ngã, clip H.264 và phản hồi báo đúng/báo nhầm. Cấu hình cũ giữ V1 và mặc định tắt V2; bật từng công tắc trong Cài đặt. Ngồi yên/ngủ/nằm nghỉ không tự tạo cảnh báo bất động. Người dùng cho phép bỏ qua đo độ trễ nguồn để tiếp tục phát triển; đây không phải kết quả đo PASS. Xem [hồ sơ triển khai V2 và giới hạn](docs/v2-implementation.md), [hồ sơ M1](docs/v2-m1.md), [tiến độ](planv2.md) và [vận hành](docs/operations.md). Chưa nghiệm thu V2 dùng thực tế.
+V2 đã có **baseline thử nghiệm tích hợp**: RTMO-s/ByteTrack, kiểm tra pose, lịch sử theo người, nghi té ngã, bất động sau ngã, clip H.264 và phản hồi báo đúng/báo nhầm. Cấu hình cũ giữ V1 và mặc định tắt V2; bật từng công tắc trong Cài đặt. Ngồi yên/ngủ/nằm nghỉ không tự tạo cảnh báo bất động. Người dùng cho phép bỏ qua đo độ trễ nguồn để tiếp tục phát triển; đây không phải kết quả đo PASS. Xem [hồ sơ triển khai V2 và giới hạn](docs/v2-implementation.md), [hồ sơ M1](docs/v2-m1.md), [tiến độ V2](plan/planv2.md) và [vận hành](docs/operations.md). Chưa nghiệm thu V2 dùng thực tế.
 
 ## Thử video MP4
 

@@ -4,7 +4,7 @@
 
 V2 giúp người dùng hiểu rõ sự kiện qua clip, ghi nhận báo nhầm và thử nghiệm cảnh báo **nghi té ngã/bất động** trên một camera Ezviz C6N. Chỉ bật cảnh báo mới sau khi đánh giá trên video của góc camera thực tế. Giữ ứng dụng Python, web nội bộ, SQLite và Telegram hiện có; mở rộng trong các module hiện tại, không tạo bản sao `v2`.
 
-Tham chiếu: [kế hoạch V1](plan.md), [kiến trúc](docs/architecture.md), [kết quả đo hiện có](docs/benchmarks.md), [vận hành](docs/operations.md).
+Tham chiếu [kế hoạch V1](plan.md), [kiến trúc](../docs/architecture.md), [kết quả đo hiện có](../docs/benchmarks.md) và [vận hành](../docs/operations.md).
 
 ## 0. Chốt nền V1 trước khi mở rộng
 
