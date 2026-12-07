@@ -19,7 +19,7 @@ V2 đã có **baseline thử nghiệm tích hợp**: RTMO-s/ByteTrack, kiểm tr
 
 ## Thử video MP4
 
-Trên máy chủ, mở web Camera Guard qua `http://127.0.0.1:8000`, đăng nhập một lần rồi chọn **Thử video** trên thanh điều hướng (`/demo`). Chọn file MP4 tối đa 100 MB, bấm **Tải video lên**, rồi bấm **Phát video**. Dashboard hiển thị khung xương trong lúc phát. Mở **Sự kiện** để xem nghi té ngã, nghi bất động sau ngã, ảnh và clip. Bấm **Phát lại** sau khi video kết thúc. Camera tiếp tục giám sát trong lúc thử video và khi quay về **Tổng quan**.
+Trên máy chủ, mở web Camera Guard qua `http://127.0.0.1:8000`, đăng nhập một lần rồi chọn **Thử video** trên thanh điều hướng (`/demo`). Chọn file MP4 tối đa 100 MB, bấm **Tải video lên**, rồi bấm **Phát video**. Trong lúc phát, dashboard vẽ khung quanh người, hiển thị số người phát hiện trên khung hình xem trước và vẽ khung xương khi các điểm khớp đủ tin cậy. Mở **Sự kiện** để xem nghi té ngã, nghi bất động sau ngã, ảnh và clip. Bấm **Phát lại** sau khi video kết thúc. Camera tiếp tục giám sát trong lúc thử video và khi quay về **Tổng quan**.
 
 Phiên thử dùng toàn khung hình và model pose trong cấu hình. Video tải lên gần nhất, ảnh, clip và lịch sử được giữ dưới `data/demo/` theo mặc định. Sự kiện thử chỉ lưu tại đó và Telegram tắt trong phiên thử.
 

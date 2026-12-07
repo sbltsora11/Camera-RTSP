@@ -20,14 +20,14 @@ from camera_guard.capture.ffmpeg import CameraReader
 from camera_guard.config import ConfigStore, load_env, v2_settings
 from camera_guard.domain.types import Detection, FramePacket, PersonPose
 from camera_guard.inference.pose_worker import PoseWorker, PoseWorkerError
-from camera_guard.rules.v2 import VIDEO_REPLAY_FPS, V2_FPS, V2Pipeline
+from camera_guard.rules.v2 import VIDEO_REPLAY_FPS, V2_FPS, V2Pipeline, distinct_poses
 from camera_guard.inference.person import PersonDetector
 from camera_guard.notifications.telegram import Telegram
 from camera_guard.notifications.worker import DeliveryWorker
 from camera_guard.rules.presence import Presence
 from camera_guard.rules.roi import crop_roi, in_roi
 from camera_guard.rules.schedule import active as schedule_active
-from camera_guard.storage.photos import draw_poses, render_photo, save_photo
+from camera_guard.storage.photos import POSE_PREVIEW_THRESHOLD, draw_poses, render_photo, save_photo
 from camera_guard.storage.sqlite import Store
 from camera_guard.storage.instance_lock import InstanceLock
 from camera_guard.storage.clips import ClipRecorder
@@ -73,6 +73,7 @@ class CameraGuard:
         self.preview_lock = threading.Lock()
         self.preview: bytes | None = None
         self.preview_at: datetime | None = None
+        self.preview_people: int | None = None
         self.detector: PersonDetector | None = None
         self.detector_error: str | None = None
         self.camera_error: str | None = None
@@ -169,7 +170,7 @@ class CameraGuard:
             self.v2_processed_frames = self.v2_skipped_frames = 0
             self.v2_latencies.clear()
             with self.preview_lock:
-                self.preview = self.preview_at = None
+                self.preview = self.preview_at = self.preview_people = None
             self.threads = [thread for thread in self.threads if thread.is_alive()]
             self._thread(self._play_demo, "demo-video")
             return True
@@ -181,7 +182,7 @@ class CameraGuard:
             self.camera_error = self.v2_error = None
             self._reset_v2("demo_upload")
             with self.preview_lock:
-                self.preview = self.preview_at = None
+                self.preview = self.preview_at = self.preview_people = None
 
     def _play_demo(self) -> None:
         capture = cv2.VideoCapture()
@@ -222,7 +223,7 @@ class CameraGuard:
                     raise ValueError("Không phân tích được tư thế trong video")
                 rows = self.v2_rows if self.v2_last_sample == deadline else ()
                 if poses is not None or sequence == 1:
-                    self._set_preview(image, frame.captured_at, poses or (), rows)
+                    self._set_preview(image, frame.captured_at, poses, rows)
             if sequence == 0:
                 raise ValueError("Video không có khung hình đọc được")
             if decoded > 1 and sequence == 1:
@@ -394,9 +395,13 @@ class CameraGuard:
             self._reset_v2("pose_error")
             LOG.warning(self.v2_error)
 
-    def _set_preview(self, image, captured_at: datetime, poses=(), tracks=()) -> None:
+    def _set_preview(self, image, captured_at: datetime, poses=None, tracks=()) -> None:
+        people = None
+        if self.demo and poses is not None:
+            poses = distinct_poses(pose for pose in poses if POSE_PREVIEW_THRESHOLD <= pose.detection_score <= 1)
+            people = len(poses)
         if poses:
-            image = draw_poses(image, poses, tracks=tracks)
+            image = draw_poses(image, poses, tracks=tracks, person_boxes=self.demo)
         height, width = image.shape[:2]
         if max(height, width) > 1280:
             scale = 1280 / max(height, width)
@@ -406,6 +411,7 @@ class CameraGuard:
             with self.preview_lock:
                 self.preview = encoded.tobytes()
                 self.preview_at = captured_at
+                self.preview_people = people
 
     def _retention(self) -> None:
         while not self.stop.is_set():

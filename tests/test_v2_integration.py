@@ -69,9 +69,15 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
         return [{"track_ref": "demo-track", "bbox": [1, 1, 80, 90], "state": "CONFIRMED",
                  "events": ["suspected_fall", "suspected_inactivity"] if frame.sequence == 1 else []}]
 
+    preview_count = 1
+
+    def estimate(frame, _):
+        return [PersonPose((1, 1, 80, 90), .9 if preview_count else .2,
+                           np.zeros((17, 2)), np.zeros(17), frame.sequence, frame.received_mono, frame.captured_at)]
+
     monkeypatch.setattr("camera_guard.app.V2Pipeline.update", update)
     monkeypatch.setattr("camera_guard.app.PoseWorker", lambda _: SimpleNamespace(
-        estimate=lambda *_: [], path_hash="demo-hash", backend="test", close=lambda: None))
+        estimate=estimate, path_hash="demo-hash", backend="test", close=lambda: None))
     app = create_app(config, demo=standalone)
     api = "/api/v1" if standalone else "/demo/api/v1"
     playback = f"{api}/demo" if standalone else api
@@ -125,7 +131,10 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
                 time.sleep(.02)
             assert guard.status()["demo_state"] == "finished"
             assert guard.status()["v2"]["processed_frames"] == 7
-            assert client.get(f"{api}/cameras/c6n/preview.jpg").headers["content-type"] == "image/jpeg"
+            preview = client.get(f"{api}/cameras/c6n/preview.jpg")
+            assert preview.headers["content-type"] == "image/jpeg"
+            assert preview.headers["X-Person-Count"] == str(preview_count)
+            preview_count = 0
             items = client.get(f"{api}/events?status=demo").json()["items"]
             assert len(items) == count
             assert {item["kind"] for item in items} == {"suspected_fall", "suspected_inactivity"}

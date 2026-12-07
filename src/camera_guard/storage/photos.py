@@ -17,14 +17,18 @@ COCO_BONES = (
     (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
     (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
 )
+POSE_PREVIEW_THRESHOLD = .3
 
 
-def draw_poses(image, poses: Sequence[PersonPose], *, tracks: Sequence[dict] = ()):
+def draw_poses(image, poses: Sequence[PersonPose], *, tracks: Sequence[dict] = (), person_boxes: bool = False):
     annotated = image.copy()
     height, width = image.shape[:2]
     for pose in poses:
-        if not np.isfinite(pose.detection_score) or not .3 <= pose.detection_score <= 1:
+        if not POSE_PREVIEW_THRESHOLD <= pose.detection_score <= 1:
             continue
+        if person_boxes:
+            x1, y1, x2, y2 = np.clip(pose.bbox, 0, [width - 1, height - 1] * 2).astype(int)
+            cv2.rectangle(annotated, (x1, y1), (x2, y2), (39, 139, 51), 2)
         mask = assess_pose(pose, width, height).mask
         if not mask.any():
             continue

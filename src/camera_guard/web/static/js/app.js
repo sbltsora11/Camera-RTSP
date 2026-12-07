@@ -155,6 +155,7 @@ async function loadPreview() {
       if (demo && response.status === 503) {
         $('preview').hidden = true;
         $('preview-empty').hidden = false;
+        $('demo-people').hidden = true;
       }
       return;
     }
@@ -165,6 +166,15 @@ async function loadPreview() {
     image.dataset.url = url;
     image.hidden = false;
     $('preview-empty').hidden = true;
+    if (demo) {
+      const count = response.headers.get('X-Person-Count');
+      const people = $('demo-people');
+      people.hidden = count === null;
+      if (count !== null) {
+        const message = count === '0' ? 'Không phát hiện người trong khung hình' : `Phát hiện ${count} người trong khung hình`;
+        if (people.textContent !== message) people.textContent = message;
+      }
+    }
     if (old) URL.revokeObjectURL(old);
   } catch { /* Status polling reports connectivity. */ }
   finally { previewBusy = false; }

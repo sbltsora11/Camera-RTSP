@@ -231,9 +231,13 @@ def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None
         with guard.preview_lock:
             content = guard.preview
             captured = guard.preview_at
+            people = guard.preview_people
         if not content:
             raise HTTPException(503, "Chưa có ảnh camera")
-        return Response(content, media_type="image/jpeg", headers={"X-Captured-At": captured.isoformat()})
+        headers = {"X-Captured-At": captured.isoformat()}
+        if people is not None:
+            headers["X-Person-Count"] = str(people)
+        return Response(content, media_type="image/jpeg", headers=headers)
 
     @app.put("/api/v1/cameras/{camera_id}/monitoring")
     def monitoring(request: Request, camera_id: str, body: MonitoringBody):

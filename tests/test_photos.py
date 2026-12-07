@@ -27,6 +27,15 @@ def test_skeleton_draws_joints_and_limbs_for_each_person_without_changing_source
     assert not image.any()
 
 
+def test_demo_person_box_does_not_require_reliable_joints():
+    image = np.zeros((100, 100, 3), np.uint8)
+    person = replace(pose(), keypoint_scores=np.zeros(17))
+    assert not draw_poses(image, [person]).any()
+    annotated = draw_poses(image, [person], person_boxes=True)
+    assert tuple(annotated[70, 95]) == (39, 139, 51)
+    assert not image.any()
+
+
 @pytest.mark.parametrize("point,score", [([30, 40], .1), ([-1, 40], .9), ([100, 40], .9),
                                          ([30, float("nan")], .9), ([30, 40], float("nan")), ([30, 40], 1.1)])
 def test_unreliable_joint_is_not_drawn_or_connected(point, score):
