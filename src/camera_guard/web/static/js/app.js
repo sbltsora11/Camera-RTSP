@@ -121,7 +121,9 @@ function renderStatus(status) {
     $('demo-play').disabled = busy || state === 'empty';
     $('demo-file').disabled = $('demo-upload-button').disabled = busy;
     $('demo-play').textContent = state === 'finished' || state === 'error' ? 'Phát lại' : 'Phát video';
-    $('demo-message').textContent = status.camera_error || (state === 'playing' && !status.preview_at ? 'Đang chuẩn bị video…' : '');
+    $('demo-message').textContent = status.camera_error ||
+      (status.model_error ? `Người xuất hiện (V1) · ${status.model_error}` :
+        state === 'playing' && !status.preview_at ? 'Đang chuẩn bị video…' : '');
     $('camera-status').textContent = playback[state];
     $('telegram-status').textContent = 'Tắt trong phiên demo';
     $('preview-time').textContent = status.preview_at ? 'Cập nhật lúc ' + localTime(status.preview_at) : 'Chưa có khung hình';

@@ -221,7 +221,8 @@ def create_app(config_path: Path, *, demo: bool = False, demo_video: Path | None
     @playback.post("/play")
     def play_demo(request: Request):
         session(request, csrf=True)
-        if not get_guard(request).play_demo():
+        camera = app.state.guard.config.snapshot()[1]["cameras"][0] if request.state.integrated_demo else None
+        if not get_guard(request).play_demo(camera):
             raise HTTPException(409, "Cần có video sẵn sàng để phát")
         return {"ok": True}
 

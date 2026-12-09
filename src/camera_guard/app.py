@@ -124,12 +124,7 @@ class CameraGuard:
             self._thread(self._retention, "retention")
             return
         _, settings = self.config.snapshot()
-        model = settings["model"]
-        try:
-            self.detector = PersonDetector(self.root / model["primary"], self.root / model["fallback"], int(model["input_size"]))
-        except Exception as exc:
-            self.detector_error = f"Không nạp được model: {type(exc).__name__}"
-            LOG.exception(self.detector_error)
+        self._load_person_detector(settings["model"])
         url = os.getenv(self.camera.get("rtsp_env", "RTSP_URL"), "")
         if url:
             self.reader = CameraReader(self.camera["id"], url, self.buffer, self.stop)
@@ -140,6 +135,14 @@ class CameraGuard:
         self._thread(self.delivery.run, "telegram")
         self._thread(self._retention, "retention")
         self._thread(self._watch_schedule, "schedule")
+
+    def _load_person_detector(self, model: dict) -> None:
+        try:
+            self.detector = PersonDetector(self.root / model["primary"], self.root / model["fallback"], int(model["input_size"]))
+            self.detector_error = None
+        except Exception as exc:
+            self.detector_error = f"Không nạp được model: {type(exc).__name__}"
+            LOG.exception(self.detector_error)
 
     def _thread(self, target, name: str) -> None:
         thread = threading.Thread(target=target, name=name, daemon=True)
@@ -158,12 +161,16 @@ class CameraGuard:
         self.store.close()
         self.instance_lock.release()
 
-    def play_demo(self) -> bool:
+    def play_demo(self, camera_settings: dict | None = None) -> bool:
         with self.control_lock:
             if not self.demo_video or self.demo_uploading or self.demo_state == "playing" or self.stop.is_set():
                 return False
             self.demo_state = "playing"
-            self.camera_error = self.v2_error = None
+            self.camera_error = self.v2_error = self.detector_error = None
+            if camera_settings is None:
+                camera_settings = self.camera
+            self.presence = Presence(int(camera_settings["confirm_frames"]), float(camera_settings["absence_seconds"]))
+            self.store.finish_presence()
             self._reset_v2("demo_replay")
             self._next_pose_mono = 0.
             self.v2_first_sample = self.v2_last_sequence = None
@@ -172,7 +179,7 @@ class CameraGuard:
             with self.preview_lock:
                 self.preview = self.preview_at = self.preview_people = None
             self.threads = [thread for thread in self.threads if thread.is_alive()]
-            self._thread(self._play_demo, "demo-video")
+            self._thread(lambda: self._play_demo(camera_settings), "demo-video")
             return True
 
     def replace_demo_video(self, temporary: Path) -> None:
@@ -184,18 +191,22 @@ class CameraGuard:
             with self.preview_lock:
                 self.preview = self.preview_at = self.preview_people = None
 
-    def _play_demo(self) -> None:
+    def _play_demo(self, camera_settings: dict) -> None:
         capture = cv2.VideoCapture()
         state = "finished"
         try:
             if not capture.open(str(self.demo_video), cv2.CAP_FFMPEG):
                 raise ValueError("Không mở được video MP4")
             revision, settings = self.config.snapshot()
+            person_enabled = camera_settings.get("person_present_enabled", True)
+            confidence = float(camera_settings["confidence"])
+            if person_enabled and self.detector is None:
+                self._load_person_detector(settings["model"])
             if self.pose_detector is None:
                 if not self._load_pose(revision, settings["model"], self.camera["id"], v2_settings(self.camera)):
                     return
             first, last, sequence, decoded = None, None, 0, 0
-            next_sample = 0.
+            next_sample = next_person_sample = 0.
             while not self.stop.is_set():
                 ok, image = capture.read()
                 if not ok:
@@ -214,10 +225,26 @@ class CameraGuard:
                 if self.stop.wait(max(0., deadline - time.monotonic())):
                     return
                 sequence += 1
-                if sample_time + 1e-6 < next_sample:
+                sample_person = person_enabled and self.detector is not None and sample_time + 1e-6 >= next_person_sample
+                sample_pose = sample_time + 1e-6 >= next_sample
+                if not (sample_person or sample_pose):
+                    continue
+                frame = FramePacket(self.camera["id"], sequence, datetime.now(timezone.utc), deadline, image)
+                if sample_person:
+                    fps = 5 if self.detector.backend == "DirectML" else 2
+                    next_person_sample = (math.floor((sample_time + 1e-6) * fps) + 1) / fps
+                    try:
+                        detections = self.detector.detect(image, confidence)
+                        with self.control_lock:
+                            self._record_presence(frame, detections, deadline)
+                        self.detector_error = None
+                    except Exception as exc:
+                        self.detector_error = f"Lỗi nhận diện: {type(exc).__name__}"
+                        LOG.exception(self.detector_error)
+                        self.presence.gap()
+                if not sample_pose:
                     continue
                 next_sample = (math.floor((sample_time + 1e-6) * VIDEO_REPLAY_FPS) + 1) / VIDEO_REPLAY_FPS
-                frame = FramePacket(self.camera["id"], sequence, datetime.now(timezone.utc), deadline, image)
                 poses = self._process_v2(frame)
                 if self.v2_error:
                     raise ValueError("Không phân tích được tư thế trong video")
@@ -235,6 +262,8 @@ class CameraGuard:
         finally:
             capture.release()
             with self.control_lock:
+                self.presence.reset()
+                self.store.finish_presence()
                 self.clips.reset(partial=False)
                 self.demo_state = state
 
@@ -293,19 +322,22 @@ class CameraGuard:
                         self.presence.reset()
                         self.store.finish_presence()
                         continue
-                    action = self.presence.observe(frame.sequence, bool(valid), now_mono)
-                    if action == "started":
-                        event_id = uuid.uuid4().hex
-                        photo = render_photo(frame.image, valid)
-                        path = save_photo(self.data_dir / "snapshots", camera["id"], frame.captured_at.date().isoformat(), event_id, photo)
-                        self.store.create_event(event_id, camera["id"], frame.captured_at.isoformat(), str(path))
-                    elif action == "ended":
-                        self.store.finish_presence()
+                    self._record_presence(frame, valid, now_mono)
                 self.detector_error = None
             except Exception as exc:
                 self.detector_error = f"Lỗi nhận diện: {type(exc).__name__}"
                 LOG.exception(self.detector_error)
                 self.presence.gap()
+
+    def _record_presence(self, frame: FramePacket, detections: list[Detection], now_mono: float) -> None:
+        action = self.presence.observe(frame.sequence, bool(detections), now_mono)
+        if action == "started":
+            event_id = uuid.uuid4().hex
+            photo = render_photo(frame.image, detections)
+            path = save_photo(self.data_dir / "snapshots", frame.camera_id, frame.captured_at.date().isoformat(), event_id, photo)
+            self.store.create_event(event_id, frame.camera_id, frame.captured_at.isoformat(), str(path), notify=not self.demo)
+        elif action == "ended":
+            self.store.finish_presence()
 
     def _reset_v2(self, reason):
         with self.control_lock:

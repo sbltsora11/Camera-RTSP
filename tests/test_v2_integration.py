@@ -14,7 +14,7 @@ from camera_guard.app import CameraGuard
 from camera_guard.api.app import create_app
 from camera_guard.api.auth import password_hash
 from camera_guard.config import ConfigError, ConfigStore, v2_settings
-from camera_guard.domain.types import FramePacket, PersonPose
+from camera_guard.domain.types import Detection, FramePacket, PersonPose
 from camera_guard.notifications.telegram import Telegram
 from camera_guard.inference.pose_worker import PoseWorkerError
 
@@ -47,20 +47,20 @@ def test_dashboard_contains_every_javascript_control_and_accessible_v2_labels():
 
 
 @pytest.mark.parametrize("standalone", [True, False], ids=["standalone", "integrated"])
-def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypatch, standalone):
+def test_mp4_demo_replays_and_keeps_events_out_of_outbox(tmp_path, monkeypatch, standalone):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("RTSP_URL", "rtsp://unused")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "unused")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "unused")
     monkeypatch.setenv("WEB_ADMIN_PASSWORD_HASH", password_hash("demo-test-password"))
     config = config_file(tmp_path)
-    original_config = config.read_bytes()
+    ConfigStore(config).update_camera(1, {"confidence": .39 if standalone else .5, "confirm_frames": 2 if standalone else 3})
     video = tmp_path / "demo.mp4"
     writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 30, (100, 100))
     assert writer.isOpened()
     try:
-        for _ in range(13):
-            writer.write(np.full((100, 100, 3), 25, np.uint8))
+        for index in range(13):
+            writer.write(np.full((100, 100, 3), 25 if index < 12 else 0, np.uint8))
     finally:
         writer.release()
 
@@ -70,12 +70,19 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
                  "events": ["suspected_fall", "suspected_inactivity"] if frame.sequence == 1 else []}]
 
     preview_count = 1
+    confidences = []
+
+    def detect(image, confidence):
+        confidences.append(confidence)
+        return [Detection(1, 1, 80, 90, .4)] if confidence <= .4 and image.mean() > 10 else []
 
     def estimate(frame, _):
         return [PersonPose((1, 1, 80, 90), .9 if preview_count else .2,
                            np.zeros((17, 2)), np.zeros(17), frame.sequence, frame.received_mono, frame.captured_at)]
 
     monkeypatch.setattr("camera_guard.app.V2Pipeline.update", update)
+    monkeypatch.setattr("camera_guard.app.PersonDetector",
+                        lambda *args: SimpleNamespace(backend="DirectML", detect=detect))
     monkeypatch.setattr("camera_guard.app.PoseWorker", lambda _: SimpleNamespace(
         estimate=estimate, path_hash="demo-hash", backend="test", close=lambda: None))
     app = create_app(config, demo=standalone)
@@ -122,7 +129,20 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
         assert guard.demo_video.read_bytes() == mp4
         assert not (guard.data_dir / ".upload.tmp").exists()
 
-        for count in (2, 4):
+        def save_settings(fields):
+            settings_url = "/api/v1/settings"
+            revision = client.get(settings_url).json()["revision"]
+            client.put(settings_url, json={"revision": revision, "camera": fields}, headers=headers).raise_for_status()
+
+        if not standalone:
+            save_settings({"confidence": .39, "confirm_frames": 2, "absence_seconds": 50})
+
+        for replay in range(2):
+            person_enabled = standalone or replay == 0
+            if not person_enabled:
+                save_settings({"person_present_enabled": False})
+            saved_config = config.read_bytes()
+            confidences.clear()
             assert client.post(endpoint, headers=headers).status_code == 200
             assert client.post(endpoint, headers=headers).status_code == 409
             assert client.put(upload_endpoint, headers=upload_headers, content=mp4).status_code == 409
@@ -136,14 +156,20 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
             assert preview.headers["X-Person-Count"] == str(preview_count)
             preview_count = 0
             items = client.get(f"{api}/events?status=demo").json()["items"]
-            assert len(items) == count
-            assert {item["kind"] for item in items} == {"suspected_fall", "suspected_inactivity"}
+            people = [item for item in items if item["kind"] == "person_present"]
+            assert len(items) == 3 + replay * (3 if standalone else 2)
+            assert len(people) == (replay + 1 if standalone else 1)
+            assert confidences == ([.39] * 3 if person_enabled else [])
+            assert config.read_bytes() == saved_config
             if not standalone:
                 assert client.get("/api/v1/events?status=demo").json()["items"] == []
                 assert all(client.get(f"/api/v1/events/{item['id']}").status_code == 404 for item in items)
                 assert app.state.guard.reader is camera_reader and not app.state.guard.stop.is_set()
             assert guard.store.next_outbox() is None
-            event_url = f"{api}/events/{items[0]['id']}"
+            person_url = f"{api}/events/{people[0]['id']}"
+            assert client.get(f"{person_url}/photo").headers["content-type"] == "image/jpeg"
+            fall = next(item for item in items if item["kind"] == "suspected_fall")
+            event_url = f"{api}/events/{fall['id']}"
             assert client.get(f"{event_url}/photo").headers["content-type"] == "image/jpeg"
             clip_url = f"{event_url}/clip"
             deadline = time.monotonic() + 5
@@ -159,8 +185,7 @@ def test_mp4_demo_replays_and_keeps_fall_event_out_of_outbox(tmp_path, monkeypat
     with TestClient(create_app(config, demo=standalone), **local) as restarted:
         restarted.post("/api/v1/auth/login", json={"password": "demo-test-password"}).raise_for_status()
         assert restarted.get(f"{api}/status").json()["demo_state"] == "ready"
-        assert len(restarted.get(f"{api}/events?status=demo").json()["items"]) == 4
-    assert config.read_bytes() == original_config
+        assert len(restarted.get(f"{api}/events?status=demo").json()["items"]) == (6 if standalone else 5)
     assert (tmp_path / "data/events.sqlite3").exists() != standalone
 
 
